@@ -12,9 +12,7 @@ const distance = (a: Cell, b: Cell) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y)
 export function decideSimple({ config, you, match }: Observation): Command[] {
   const commands: Command[] = [];
   const own = match.units.filter((u) => u.owner === you);
-  const claimed = new Set(
-    own.filter((u) => u.target).map((u) => `${u.target!.x},${u.target!.y}`),
-  );
+  const claimed = new Set(own.filter((u) => u.target).map((u) => `${u.target!.x},${u.target!.y}`));
   const home = homeColumn(config, you);
   for (const unit of own) {
     if (unit.carrying !== null) {
