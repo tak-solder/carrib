@@ -36,3 +36,23 @@ export function fromScreenCell(config: GameConfig, you: PlayerIndex, screen: Cel
     ? { x: config.boardWidth - 1 - screen.y, y: screen.x }
     : { x: screen.y, y: config.boardHeight - 1 - screen.x };
 }
+
+/** Index of a squad among its owner's squads, from its id (`p1-u2` is 2). */
+export function unitIndex(unitId: string): number {
+  return Number(unitId.split("-u")[1]);
+}
+
+/**
+ * The number shown on a squad and used by the 1/2/3 keys. Squads start along
+ * the home row in index order, and player 1 sees that row from the other side,
+ * so player 1's numbers run the other way. Both players then see 1, 2, 3 from
+ * left to right at the start of a match.
+ */
+export function unitNumber(config: GameConfig, you: PlayerIndex, index: number): number {
+  return you === 0 ? index + 1 : config.unitsPerPlayer - index;
+}
+
+/** The squad index shown with a number; the inverse of `unitNumber`. */
+export function unitIndexForNumber(config: GameConfig, you: PlayerIndex, number: number): number {
+  return you === 0 ? number - 1 : config.unitsPerPlayer - number;
+}

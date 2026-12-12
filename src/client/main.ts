@@ -9,7 +9,7 @@ import {
 } from "../shared/protocol";
 import type { Cell, Command, CommandRejection, PlayerIndex, PublicMatchState } from "../shared/types";
 import { CELL_SIZE, render } from "./render";
-import { fromScreenCell, screenSize } from "./view";
+import { fromScreenCell, screenSize, unitIndex, unitIndexForNumber } from "./view";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -195,6 +195,9 @@ function startGame(room: string, playerId: string): void {
       switch (message.type) {
         case "welcome":
           config = message.config;
+          // Start with squad number 1 selected, whichever side you play.
+          // A reconnect keeps the current selection.
+          if (you === null) selectedIndex = unitIndexForNumber(config, message.you, 1);
           you = message.you;
           canvas.width = screenSize(config).cols * CELL_SIZE;
           canvas.height = screenSize(config).rows * CELL_SIZE;
@@ -294,8 +297,11 @@ function startGame(room: string, playerId: string): void {
   });
   window.addEventListener("keydown", (event) => {
     if (event.key >= "1" && event.key <= "9") {
-      const index = Number(event.key) - 1;
-      if (index < ownUnits().length) selectedIndex = index;
+      if (!config || you === null) return;
+      // Keys follow the numbers drawn on the squads (see unitNumber in view.ts).
+      const wanted = unitIndexForNumber(config, you, Number(event.key));
+      const position = ownUnits().findIndex((u) => unitIndex(u.id) === wanted);
+      if (position >= 0) selectedIndex = position;
     } else if (event.key === "w" || event.key === "W") {
       wallMode = !wallMode;
     } else if (event.key === "Escape") {
