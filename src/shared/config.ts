@@ -10,7 +10,10 @@ export interface GameConfig {
   unitsPerPlayer: number;
   /** Length of a match once it starts, in milliseconds. */
   matchDurationMs: number;
-  /** Countdown shown before the match starts. */
+  /**
+   * Countdown before the match starts. Players place their units in their
+   * home zone during it; the opponent's units stay hidden until it ends.
+   */
   countdownMs: number;
   /** Server simulation step. */
   tickMs: number;
@@ -45,7 +48,7 @@ export const DEFAULT_CONFIG: GameConfig = {
   boardHeight: 11,
   unitsPerPlayer: 3,
   matchDurationMs: 180_000,
-  countdownMs: 3_000,
+  countdownMs: 5_000,
   tickMs: 100,
   moveMsPerCell: 500,
   package: {

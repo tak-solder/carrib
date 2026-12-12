@@ -44,6 +44,7 @@ export interface PlayerState {
   wallRegenProgressMs: number;
 }
 
+/** During "countdown" players place their units; nothing moves yet. */
 export type MatchPhase = "countdown" | "playing" | "finished";
 
 export interface MatchState {
@@ -63,7 +64,8 @@ export interface MatchState {
 
 /**
  * What players and AI opponents get to see. The random number generator state
- * is left out so nobody can predict where packages will appear.
+ * is left out so nobody can predict where packages will appear, and during the
+ * countdown the opponent's units are left out so their placement stays secret.
  */
 export type PublicMatchState = Omit<MatchState, "rngState" | "nextId">;
 
@@ -73,10 +75,14 @@ export type PublicMatchState = Omit<MatchState, "rngState" | "nextId">;
  */
 export type Command =
   | { type: "move"; unitId: string; to: Cell }
-  | { type: "placeWall"; at: Cell };
+  | { type: "placeWall"; at: Cell }
+  /** Before the match: put a unit on a cell of your home zone. */
+  | { type: "placeUnit"; unitId: string; at: Cell };
 
 export type CommandRejection =
   | "not_playing"
+  | "not_placing"
+  | "not_your_home"
   | "unknown_unit"
   | "not_your_unit"
   | "out_of_bounds"

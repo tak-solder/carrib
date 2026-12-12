@@ -57,6 +57,9 @@ export function parseClientMessage(raw: string): ClientMessage | null {
   if (cmd.type === "move" && typeof cmd.unitId === "string" && cmd.unitId.length <= 32 && isCell(cmd.to)) {
     return { type: "command", command: { type: "move", unitId: cmd.unitId, to: { x: cmd.to.x, y: cmd.to.y } } };
   }
+  if (cmd.type === "placeUnit" && typeof cmd.unitId === "string" && cmd.unitId.length <= 32 && isCell(cmd.at)) {
+    return { type: "command", command: { type: "placeUnit", unitId: cmd.unitId, at: { x: cmd.at.x, y: cmd.at.y } } };
+  }
   if (cmd.type === "placeWall" && isCell(cmd.at)) {
     return { type: "command", command: { type: "placeWall", at: { x: cmd.at.x, y: cmd.at.y } } };
   }

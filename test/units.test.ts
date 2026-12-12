@@ -78,7 +78,7 @@ describe("fair pickups", () => {
 describe("public state", () => {
   it("leaves out the random number generator", () => {
     const { state } = playing();
-    const shown = toPublicState(state) as Record<string, unknown>;
+    const shown = toPublicState(state, 0) as Record<string, unknown>;
     expect(shown).not.toHaveProperty("rngState");
     expect(shown).not.toHaveProperty("nextId");
     expect(shown.units).toBe(state.units);

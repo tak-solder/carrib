@@ -80,6 +80,18 @@ export function render(ctx: CanvasRenderingContext2D, view: RenderView): void {
   if (!match) return;
   const animate = match.phase === "playing" ? view.sinceSnapshotMs : 0;
 
+  // Before the match, outline the cells you can place your units on.
+  if (match.phase === "countdown") {
+    ctx.strokeStyle = COLORS.unit[you];
+    ctx.lineWidth = 2;
+    ctx.setLineDash([6, 4]);
+    for (let y = 0; y < config.boardHeight; y++) {
+      const s = toScreenCell(config, you, { x: homeColumn(config, you), y });
+      ctx.strokeRect(s.x * CELL_SIZE + 4, s.y * CELL_SIZE + 4, CELL_SIZE - 8, CELL_SIZE - 8);
+    }
+    ctx.setLineDash([]);
+  }
+
   if (view.hover) {
     ctx.fillStyle = view.wallMode ? COLORS.wallPreview : COLORS.hover;
     fillCell(view.hover);

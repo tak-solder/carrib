@@ -15,6 +15,8 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 
 const REJECTION_TEXT: Record<CommandRejection | "bad_message" | "rate_limited", string> = {
   not_playing: "試合中ではありません",
+  not_placing: "小隊を置けるのは開始前だけです",
+  not_your_home: "小隊は自陣（下の列）にだけ置けます",
   unknown_unit: "その小隊はいません",
   not_your_unit: "相手の小隊は動かせません",
   out_of_bounds: "盤の外です",
@@ -277,6 +279,17 @@ function startGame(room: string, playerId: string): void {
     const units = ownUnits();
     const unit = units[selectedIndex];
     const clicked = units.findIndex((u) => u.x === cell.x && u.y === cell.y);
+    if (match?.phase === "countdown") {
+      // Before the match: clicking a unit selects it, clicking a free cell of
+      // your home row puts the selected unit there and moves on to the next.
+      if (clicked >= 0) {
+        selectedIndex = clicked;
+      } else if (unit) {
+        sendCommand({ type: "placeUnit", unitId: unit.id, at: cell });
+        selectedIndex = (selectedIndex + 1) % units.length;
+      }
+      return;
+    }
     // Clicking another of your units selects it, except with Shift held, or
     // when the selected unit carries a package and the cell is in your home
     // row: then the click means "deliver here".
@@ -323,7 +336,10 @@ function startGame(room: string, playerId: string): void {
     if (!match) return connected[0] && connected[1] ? "" : "相手の参加を待っています…";
     const opponent = you === 0 ? 1 : 0;
     if (!connected[opponent]) return "相手の接続が切れています";
-    if (match.phase === "countdown") return `まもなく開始 ${Math.ceil(match.countdownRemainingMs / 1000)}`;
+    if (match.phase === "countdown") {
+      const seconds = Math.ceil(match.countdownRemainingMs / 1000);
+      return `自陣（下の列）のマスをクリックして小隊を置く ・ 開始まで ${seconds}`;
+    }
     if (match.phase === "finished") {
       const result = match.winner === "draw" ? "引き分け" : match.winner === you ? "あなたの勝ち" : "あなたの負け";
       const waiting = you !== null && rematchVotes[you] ? "（相手を待っています）" : "";
