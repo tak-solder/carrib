@@ -28,7 +28,7 @@ Wall rules:
 
 ## Development
 
-Requirements: Node.js 22.23+ (or 24.22+) and pnpm.
+Requirements: pnpm and Node.js 22.23 or later in the 22 line, 24.22 or later in the 24 line, or 26.12 or later in the 26 line (what cf supports). Node 23, 25 and 26 before 26.12 are not supported.
 
 The project uses [cf](https://developers.cloudflare.com/cf/), the Cloudflare CLI. Its settings live in `cloudflare.config.ts`; cf builds with the Wrangler bundler, configured in `wrangler.config.ts`.
 
@@ -69,7 +69,7 @@ Pull requests never deploy and never see the Cloudflare secrets, including pull 
 
 ### Adding D1
 
-1. Create the database once: `pnpm exec cf d1 create <name>` (signed in with `cf auth login`). Note the database ID it prints.
+1. Create the database once: `pnpm exec cf d1 create --name <name>` (signed in with `cf auth login`). Note the database ID it prints.
 2. Add the ID as the repository **variable** `D1_DATABASE_ID` (Secrets and variables → Actions → Variables).
 3. Add a binding in `cloudflare.config.ts`, for example `DB: bindings.d1({ name: "<name>" })` under `worker.env`.
 4. Create migrations with `pnpm db:migration:new <what-it-does>`, which writes `migrations/0001_<what-it-does>.sql`.

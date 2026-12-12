@@ -145,6 +145,8 @@ describe("reconnecting", () => {
     await b.close();
     const dropped = await a.next("state", (m) => !m.connected[1]);
     expect(dropped.match).not.toBeNull();
+    // Forget the states from before the drop, so only the rejoin can match below.
+    a.clear();
     const back = await join(room, player("b"));
     expect((await back.next("welcome")).you).toBe(1);
     await a.next("state", (m) => m.connected[1]);
