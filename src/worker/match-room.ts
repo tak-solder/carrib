@@ -216,10 +216,9 @@ export class MatchRoom extends DurableObject<unknown> {
     if (this.gone.has(closed)) return;
     this.gone.add(closed);
     if (!this.anyoneHere(closed)) {
-      if (this.isRunning() && this.hasAiSeat()) {
-        // Against a bot, the last person leaving may be a reload, so keep the
-        // match for a while. tick() drops the room if nobody comes back within
-        // EMPTY_ROOM_GRACE_MS. A room of people resets at once, as before.
+      if (this.isRunning()) {
+        // Keep the match for a while: this may be a reload. tick() drops the
+        // room if nobody comes back within EMPTY_ROOM_GRACE_MS.
         this.emptySinceMs = Date.now();
         return;
       }
@@ -237,10 +236,6 @@ export class MatchRoom extends DurableObject<unknown> {
 
   private isRunning(): boolean {
     return this.match !== null && this.match.phase !== "finished";
-  }
-
-  private hasAiSeat(): boolean {
-    return SLOTS.some((slot) => this.seats[slot]?.kind === "ai");
   }
 
   /** True if any person is still connected, not counting `exclude`. */
@@ -322,7 +317,7 @@ export class MatchRoom extends DurableObject<unknown> {
       this.emptySinceMs = null;
     } else {
       this.emptySinceMs ??= now;
-      if (!this.hasAiSeat() || now - this.emptySinceMs > EMPTY_ROOM_GRACE_MS) {
+      if (now - this.emptySinceMs > EMPTY_ROOM_GRACE_MS) {
         await this.resetRoom();
         return;
       }
