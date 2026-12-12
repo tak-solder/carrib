@@ -152,11 +152,23 @@ describe("reconnecting", () => {
     await a.next("state", (m) => m.connected[1]);
   });
 
-  it("resets the room once everyone has left", async () => {
+  it("keeps a running match for a while after everyone has left, so a reload can rejoin it", async () => {
     const room = newRoom();
     const { a, b } = await startMatch(room);
     await a.close();
     await b.close();
+    const back = await join(room, player("b"));
+    expect((await back.next("welcome")).you).toBe(1);
+    const state = await back.next("state");
+    expect(state.match).not.toBeNull();
+    expect(state.connected).toEqual([false, true]);
+  });
+
+  it("starts empty again once the only person leaves before a match", async () => {
+    const room = newRoom();
+    const a = await join(room, player("a"));
+    await a.next("welcome");
+    await a.close();
     const c = await retry(async () => {
       const client = await join(room, player("c"));
       return (await client.first()).type === "welcome" ? client : null;
