@@ -10,7 +10,7 @@ const ROOM_SOCKET_PATH = /^\/api\/rooms\/([^/]+)\/ws$/;
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
-    // Static files in dist/client are served by Workers Assets before this runs.
+    // Static files built by Vite are served by Workers Assets before this runs.
     const url = new URL(request.url);
     const match = ROOM_SOCKET_PATH.exec(url.pathname);
     if (match) {

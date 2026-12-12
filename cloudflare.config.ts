@@ -1,10 +1,11 @@
 import { bindings, defineConfig, exports } from "cf/config";
+import * as entrypoint from "./src/worker/index.ts" with { type: "cf-worker" };
 
 export default defineConfig({
   worker: {
     name: "carrib",
     compatibilityDate: "2026-12-01",
-    entrypoint: "src/worker/index.ts",
+    entrypoint,
     env: {
       MATCH_ROOM: bindings.durableObject({
         worker: "carrib",

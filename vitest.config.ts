@@ -1,3 +1,4 @@
+import { cloudflareTest } from "@cloudflare/vitest-plugin";
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
@@ -10,13 +11,12 @@ export default defineConfig({
         },
       },
       {
-        // Runs the real Worker and Durable Object in workerd through Wrangler's test harness.
+        // Runs inside workerd with the Worker and Durable Object from cloudflare.config.ts.
+        plugins: [cloudflareTest({ config: true })],
         test: {
           name: "worker",
           include: ["test/worker/**/*.test.ts"],
-          globalSetup: ["test/worker/global-setup.ts"],
           testTimeout: 20_000,
-          hookTimeout: 60_000,
         },
       },
     ],

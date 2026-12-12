@@ -13,5 +13,5 @@
   "env": {
     "builtin": true
   },
-  "ignorePatterns": ["dist", ".cloudflare", ".wrangler"]
+  "ignorePatterns": [".cloudflare"]
 }

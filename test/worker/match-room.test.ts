@@ -1,22 +1,11 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { DEFAULT_CONFIG } from "../../src/shared/config";
-import { TestClient } from "./client";
-import { createServer } from "./harness";
+import { TestClient, workerFetch } from "./client";
 
-const server = createServer();
-let base: URL;
 const open: TestClient[] = [];
-
-beforeAll(async () => {
-  base = (await server.listen()).url;
-});
 
 afterEach(async () => {
   await Promise.all(open.splice(0).map((c) => c.close()));
-});
-
-afterAll(async () => {
-  await server.close();
 });
 
 let roomCounter = 0;
@@ -25,7 +14,7 @@ const newRoom = () => `ROOM${++roomCounter}`;
 const player = (name: string) => `player-${name}-${roomCounter}`;
 
 async function join(room: string, playerId: string, extra: Record<string, string> = {}): Promise<TestClient> {
-  const client = await TestClient.connect(base, room, playerId, extra);
+  const client = await TestClient.connect(room, playerId, extra);
   open.push(client);
   return client;
 }
@@ -54,22 +43,22 @@ async function retry<T>(attempt: () => Promise<T | null>, tries = 20): Promise<T
 
 describe("HTTP routing", () => {
   it("answers 404 for unknown API paths", async () => {
-    expect((await server.fetch("/api/nothing")).status).toBe(404);
-    expect((await server.fetch("/api/rooms/ABCD")).status).toBe(404);
+    expect((await workerFetch("/api/nothing")).status).toBe(404);
+    expect((await workerFetch("/api/rooms/ABCD")).status).toBe(404);
   });
 
   it("rejects malformed room codes", async () => {
     for (const code of ["ABC", "ABCDEFGHI", "AB-CD"]) {
-      expect((await server.fetch(`/api/rooms/${code}/ws`)).status).toBe(400);
+      expect((await workerFetch(`/api/rooms/${code}/ws`)).status).toBe(400);
     }
   });
 
   it("asks for a WebSocket upgrade", async () => {
-    expect((await server.fetch("/api/rooms/ABCD/ws?player=player-http-1")).status).toBe(426);
+    expect((await workerFetch("/api/rooms/ABCD/ws?player=player-http-1")).status).toBe(426);
   });
 
   it("rejects malformed player ids", async () => {
-    const response = await server.fetch("/api/rooms/ABCD/ws?player=bad", { headers: { Upgrade: "websocket" } });
+    const response = await workerFetch("/api/rooms/ABCD/ws?player=bad", { headers: { Upgrade: "websocket" } });
     expect(response.status).toBe(400);
   });
 });
@@ -109,7 +98,7 @@ describe("joining a room", () => {
     await startMatch(room);
     const c = await join(room, player("c"));
     await c.next("room_full");
-    await c.waitUntilClosing();
+    expect(await c.waitUntilClosed()).toBe(4000);
     expect(c.messages.some((m) => m.type === "welcome")).toBe(false);
   });
 
@@ -135,7 +124,7 @@ describe("reconnecting", () => {
     const { a, b } = await startMatch(room);
     const again = await join(room, player("b"));
     expect((await again.next("welcome")).you).toBe(1);
-    await b.waitUntilClosing();
+    expect(await b.waitUntilClosed()).toBe(4001);
     const state = await again.next("state", (m) => m.match !== null);
     expect(state.connected).toEqual([true, true]);
     await a.next("state", (m) => m.connected[1]);

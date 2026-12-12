@@ -1,4 +1,10 @@
+import { exports } from "cloudflare:workers";
 import type { ServerMessage } from "../../src/shared/protocol";
+
+/** Sends a request to the Worker under test. */
+export function workerFetch(path: string, init?: RequestInit): Promise<Response> {
+  return exports.default.fetch(new Request(new URL(path, "https://carrib.test"), init));
+}
 
 type Waiter = { match: (m: ServerMessage) => boolean; resolve: (m: ServerMessage) => void; reject: (e: Error) => void };
 
@@ -10,8 +16,8 @@ export class TestClient {
   private readonly waiters: Waiter[] = [];
   private readonly closed: Promise<number>;
 
-  private constructor(url: string) {
-    this.socket = new WebSocket(url);
+  private constructor(socket: WebSocket) {
+    this.socket = socket;
     this.socket.addEventListener("message", (event) => {
       const message = JSON.parse(String(event.data)) as ServerMessage;
       this.messages.push(message);
@@ -31,21 +37,13 @@ export class TestClient {
     });
   }
 
-  static async connect(
-    base: URL,
-    room: string,
-    player: string,
-    extra: Record<string, string> = {},
-  ): Promise<TestClient> {
-    const url = new URL(`/api/rooms/${room}/ws`, base);
-    url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
-    url.searchParams.set("player", player);
-    for (const [key, value] of Object.entries(extra)) url.searchParams.set(key, value);
-    const client = new TestClient(url.href);
-    await new Promise<void>((resolve, reject) => {
-      client.socket.addEventListener("open", () => resolve(), { once: true });
-      client.socket.addEventListener("error", () => reject(new Error("could not connect")), { once: true });
-    });
+  static async connect(room: string, player: string, extra: Record<string, string> = {}): Promise<TestClient> {
+    const params = new URLSearchParams({ player, ...extra });
+    const response = await workerFetch(`/api/rooms/${room}/ws?${params}`, { headers: { Upgrade: "websocket" } });
+    const socket = response.webSocket;
+    if (response.status !== 101 || !socket) throw new Error(`could not connect (${response.status})`);
+    const client = new TestClient(socket);
+    socket.accept();
     return client;
   }
 
@@ -103,18 +101,12 @@ export class TestClient {
     this.socket.send(typeof message === "string" ? message : JSON.stringify(message));
   }
 
-  /**
-   * Resolves once the server has started closing this socket. The test
-   * harness's proxy only reports the final close (with its code) after the TCP
-   * connection ends, which can take until the harness shuts down, so this
-   * watches readyState instead.
-   */
-  async waitUntilClosing(timeoutMs = 10_000): Promise<void> {
-    const deadline = Date.now() + timeoutMs;
-    while (this.socket.readyState === WebSocket.OPEN) {
-      if (Date.now() > deadline) throw new Error("socket is still open");
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    }
+  /** Resolves once the server has closed this socket, with its close code. */
+  async waitUntilClosed(timeoutMs = 10_000): Promise<number> {
+    return Promise.race([
+      this.closed,
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error("socket is still open")), timeoutMs)),
+    ]);
   }
 
   async close(): Promise<void> {
