@@ -44,3 +44,76 @@ jobs:
 
       # Validates the deploy without credentials, so it also works for pull requests from forks.
       - run: pnpm exec cf deploy --prebuilt --dry-run
+
+  deploy:
+    name: Deploy to Cloudflare
+    needs: check
+    # Only pushes to main in this repository deploy. Pull requests (including
+    # ones from forks) never reach this job, so they never see the secrets.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'tak-solder/carrib'
+    runs-on: ubuntu-latest
+    # Usually takes 1-2 minutes.
+    timeout-minutes: 10
+    concurrency:
+      # Deploys run one at a time and are never cancelled midway.
+      group: deploy-production
+      cancel-in-progress: false
+    env:
+      CF_SEND_TELEMETRY: "false"
+    steps:
+      - name: Check Cloudflare credentials
+        id: credentials
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -n "$CLOUDFLARE_API_TOKEN" ] && [ -n "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Skipping deploy: set the CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID repository secrets to enable it."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - if: steps.credentials.outputs.ready == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - if: steps.credentials.outputs.ready == 'true'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - if: steps.credentials.outputs.ready == 'true'
+        run: corepack enable
+
+      - if: steps.credentials.outputs.ready == 'true'
+        run: pnpm install --frozen-lockfile
+
+      - if: steps.credentials.outputs.ready == 'true'
+        run: pnpm build
+
+      # Migrations run before the new code goes live, so the code can rely on the new schema.
+      - name: Apply D1 migrations
+        if: steps.credentials.outputs.ready == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          D1_DATABASE_ID: ${{ vars.D1_DATABASE_ID }}
+        run: |
+          if ! compgen -G "migrations/*.sql" > /dev/null; then
+            echo "No D1 migrations in migrations/, skipping."
+            exit 0
+          fi
+          if [ -z "$D1_DATABASE_ID" ]; then
+            echo "::error::migrations/ has SQL files but the D1_DATABASE_ID repository variable is not set."
+            exit 1
+          fi
+          pnpm exec cf d1 migrations apply "$D1_DATABASE_ID" --dir migrations
+
+      - name: Deploy
+        if: steps.credentials.outputs.ready == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: pnpm exec cf deploy --prebuilt

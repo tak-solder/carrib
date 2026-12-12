@@ -52,6 +52,30 @@ pnpm build          # client bundle and `cf build` into .cloudflare/output
 
 Every pull request runs lint, format check, type check, tests and a build in GitHub Actions (`.github/workflows/ci.yml`).
 
+## Deploying
+
+Every push to `main` runs the CI checks and then, if they pass, the `deploy` job in `.github/workflows/ci.yml`:
+
+1. builds the client and runs `cf build`,
+2. applies D1 migrations from `migrations/` (skipped while that folder has no `.sql` files),
+3. runs `cf deploy --prebuilt`.
+
+Pull requests never deploy and never see the Cloudflare secrets, including pull requests from forks. Until the secrets below exist, the deploy job only prints a warning and skips.
+
+### One-time setup
+
+1. Create a Cloudflare API token (Cloudflare dashboard → My Profile → API Tokens). The "Edit Cloudflare Workers" template covers Workers deploys; add **Account → D1 → Edit** for migrations. Limit it to your account.
+2. In the GitHub repository settings (Secrets and variables → Actions), add the repository secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
+
+### Adding D1
+
+1. Create the database once: `pnpm exec cf d1 create <name>` (signed in with `cf auth login`). Note the database ID it prints.
+2. Add the ID as the repository **variable** `D1_DATABASE_ID` (Secrets and variables → Actions → Variables).
+3. Add a binding in `cloudflare.config.ts`, for example `DB: bindings.d1({ name: "<name>" })` under `worker.env`.
+4. Create migrations with `pnpm db:migration:new <what-it-does>`, which writes `migrations/0001_<what-it-does>.sql`.
+
+The next push to `main` applies new migrations before deploying the code that uses them.
+
 ## Project layout
 
 | Path                     | What it holds                                                        |

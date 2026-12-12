@@ -15,7 +15,8 @@
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.client.json",
     "lint": "oxlint",
     "format": "oxfmt",
-    "format:check": "oxfmt --check"
+    "format:check": "oxfmt --check",
+    "db:migration:new": "cf d1 migrations create --dir migrations"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261210.1",
