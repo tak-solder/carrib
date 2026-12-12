@@ -90,7 +90,10 @@ describe("joining a room", () => {
     expect((await b.next("welcome")).you).toBe(1);
     const state = await a.next("state", (m) => m.match !== null);
     expect(state.connected).toEqual([true, true]);
-    expect(state.match?.units).toHaveLength(DEFAULT_CONFIG.unitsPerPlayer * 2);
+    // During the countdown each player sees only their own squads.
+    expect(state.match?.phase).toBe("countdown");
+    expect(state.match?.units).toHaveLength(DEFAULT_CONFIG.unitsPerPlayer);
+    expect(state.match?.units.every((u) => u.owner === 0)).toBe(true);
   });
 
   it("treats room codes case-insensitively", async () => {
