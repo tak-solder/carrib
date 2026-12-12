@@ -9,7 +9,7 @@ import {
 } from "../shared/protocol";
 import type { Cell, Command, CommandRejection, PlayerIndex, PublicMatchState } from "../shared/types";
 import { CELL_SIZE, render } from "./render";
-import { fromScreenCell, screenSize, unitIndex, unitIndexForNumber } from "./view";
+import { fromScreenCell, screenSize, unitIndex, unitIndexForNumber, unitNumber } from "./view";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -292,9 +292,13 @@ function startGame(room: string, playerId: string): void {
       // your home row puts the selected unit there and moves on to the next.
       if (clicked >= 0) {
         selectedIndex = clicked;
-      } else if (unit) {
+      } else if (unit && config && you !== null) {
         sendCommand({ type: "placeUnit", unitId: unit.id, at: cell });
-        selectedIndex = (selectedIndex + 1) % units.length;
+        // Move on in the order of the numbers drawn on the squads.
+        const next = (unitNumber(config, you, unitIndex(unit.id)) % units.length) + 1;
+        const wanted = unitIndexForNumber(config, you, next);
+        const position = units.findIndex((u) => unitIndex(u.id) === wanted);
+        if (position >= 0) selectedIndex = position;
       }
       return;
     }

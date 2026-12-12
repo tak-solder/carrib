@@ -99,11 +99,19 @@ describe("keeping placements secret", () => {
   });
 
   it("parses the placement command from a browser", () => {
-    expect(parseClientMessage(JSON.stringify({ type: "command", command: { type: "placeUnit", unitId: "p0-u1", at: { x: 0, y: 2 } } }))).toEqual({
+    expect(
+      parseClientMessage(
+        JSON.stringify({ type: "command", command: { type: "placeUnit", unitId: "p0-u1", at: { x: 0, y: 2 } } }),
+      ),
+    ).toEqual({
       type: "command",
       command: { type: "placeUnit", unitId: "p0-u1", at: { x: 0, y: 2 } },
     });
-    expect(parseClientMessage(JSON.stringify({ type: "command", command: { type: "placeUnit", unitId: "p0-u1", at: { x: 0.5, y: 2 } } }))).toBeNull();
+    expect(
+      parseClientMessage(
+        JSON.stringify({ type: "command", command: { type: "placeUnit", unitId: "p0-u1", at: { x: 0.5, y: 2 } } }),
+      ),
+    ).toBeNull();
   });
 });
 
