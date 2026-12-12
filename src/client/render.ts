@@ -1,0 +1,158 @@
+import type { GameConfig } from "../shared/config";
+import { homeColumn } from "../shared/game";
+import type { Cell, PlayerIndex, PublicMatchState, Unit } from "../shared/types";
+import { screenSize, toScreenCell, toScreenPoint, unitIndex, unitNumber } from "./view";
+
+export const CELL_SIZE = 48;
+
+const COLORS = {
+  grid: "#d4d4d8",
+  floor: "#fafafa",
+  home: ["#dbeafe", "#fee2e2"],
+  unit: ["#3b82f6", "#ef4444"],
+  wall: ["#1e3a8a", "#7f1d1d"],
+  package: "#f59e0b",
+  selection: "#111827",
+  hover: "rgba(17, 24, 39, 0.15)",
+  wallPreview: "rgba(17, 24, 39, 0.35)",
+} as const;
+
+export interface RenderView {
+  config: GameConfig;
+  /** `null` while waiting for the opponent: only the empty board is drawn. */
+  match: PublicMatchState | null;
+  you: PlayerIndex;
+  selectedUnitId: string | null;
+  hover: Cell | null;
+  wallMode: boolean;
+  /** Milliseconds since this snapshot arrived, used to animate movement. */
+  sinceSnapshotMs: number;
+}
+
+/** Where a unit should be drawn, in cell coordinates, including part-way moves. */
+export function unitDrawPosition(config: GameConfig, unit: Unit, sinceSnapshotMs: number): Cell {
+  const next = unit.path[0];
+  if (!next) return { x: unit.x, y: unit.y };
+  const t = Math.min((unit.progressMs + sinceSnapshotMs) / config.moveMsPerCell, 1);
+  return { x: unit.x + (next.x - unit.x) * t, y: unit.y + (next.y - unit.y) * t };
+}
+
+export function render(ctx: CanvasRenderingContext2D, view: RenderView): void {
+  const { config, match, you } = view;
+  const { cols, rows } = screenSize(config);
+  const w = cols * CELL_SIZE;
+  const h = rows * CELL_SIZE;
+  /** Pixel center of a board point given in cell units. */
+  const at = (point: Cell): Cell => {
+    const p = toScreenPoint(config, you, point);
+    return { x: p.x * CELL_SIZE, y: p.y * CELL_SIZE };
+  };
+  const centerOf = (cell: Cell): Cell => at({ x: cell.x + 0.5, y: cell.y + 0.5 });
+  /** Fills the screen square of a board cell, inset by `inset` pixels. */
+  const fillCell = (cell: Cell, inset = 0) => {
+    const s = toScreenCell(config, you, cell);
+    ctx.fillRect(s.x * CELL_SIZE + inset, s.y * CELL_SIZE + inset, CELL_SIZE - inset * 2, CELL_SIZE - inset * 2);
+  };
+  ctx.clearRect(0, 0, w, h);
+
+  // Floor and home zones: yours is the bottom row, the opponent's the top row.
+  ctx.fillStyle = COLORS.floor;
+  ctx.fillRect(0, 0, w, h);
+  for (const player of [0, 1] as const) {
+    ctx.fillStyle = COLORS.home[player];
+    for (let y = 0; y < config.boardHeight; y++) fillCell({ x: homeColumn(config, player), y });
+  }
+
+  // Grid lines.
+  ctx.strokeStyle = COLORS.grid;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let x = 0; x <= cols; x++) {
+    ctx.moveTo(x * CELL_SIZE + 0.5, 0);
+    ctx.lineTo(x * CELL_SIZE + 0.5, h);
+  }
+  for (let y = 0; y <= rows; y++) {
+    ctx.moveTo(0, y * CELL_SIZE + 0.5);
+    ctx.lineTo(w, y * CELL_SIZE + 0.5);
+  }
+  ctx.stroke();
+
+  if (!match) return;
+  const animate = match.phase === "playing" ? view.sinceSnapshotMs : 0;
+
+  // Before the match, outline the cells you can place your units on.
+  if (match.phase === "countdown") {
+    ctx.strokeStyle = COLORS.unit[you];
+    ctx.lineWidth = 2;
+    ctx.setLineDash([6, 4]);
+    for (let y = 0; y < config.boardHeight; y++) {
+      const s = toScreenCell(config, you, { x: homeColumn(config, you), y });
+      ctx.strokeRect(s.x * CELL_SIZE + 4, s.y * CELL_SIZE + 4, CELL_SIZE - 8, CELL_SIZE - 8);
+    }
+    ctx.setLineDash([]);
+  }
+
+  if (view.hover) {
+    ctx.fillStyle = view.wallMode ? COLORS.wallPreview : COLORS.hover;
+    fillCell(view.hover);
+  }
+
+  for (const wall of match.walls) {
+    ctx.fillStyle = COLORS.wall[wall.owner];
+    fillCell(wall, 2);
+  }
+
+  for (const pkg of match.packages) {
+    const c = centerOf(pkg);
+    ctx.fillStyle = COLORS.package;
+    ctx.fillRect(c.x - 10, c.y - 10, 20, 20);
+  }
+
+  // Planned paths for your own units.
+  ctx.setLineDash([4, 4]);
+  ctx.lineWidth = 2;
+  for (const unit of match.units) {
+    if (unit.owner !== you || unit.path.length === 0) continue;
+    const start = centerOf(unitDrawPosition(config, unit, animate));
+    ctx.strokeStyle = COLORS.unit[unit.owner];
+    ctx.beginPath();
+    ctx.moveTo(start.x, start.y);
+    for (const cell of unit.path) {
+      const c = centerOf(cell);
+      ctx.lineTo(c.x, c.y);
+    }
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
+
+  const radius = CELL_SIZE * 0.32;
+  for (const unit of match.units) {
+    const c = centerOf(unitDrawPosition(config, unit, animate));
+    ctx.fillStyle = COLORS.unit[unit.owner];
+    ctx.beginPath();
+    ctx.arc(c.x, c.y, radius, 0, Math.PI * 2);
+    ctx.fill();
+    if (unit.id === view.selectedUnitId) {
+      ctx.strokeStyle = COLORS.selection;
+      ctx.lineWidth = 3;
+      ctx.stroke();
+    }
+    if (unit.owner === you) {
+      ctx.fillStyle = "#ffffff";
+      ctx.font = "bold 13px system-ui, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(String(unitNumber(config, you, unitIndex(unit.id))), c.x, c.y);
+    }
+    if (unit.carrying !== null) {
+      // A small badge on the unit's corner, so the number stays readable.
+      const bx = c.x + radius * 0.55;
+      const by = c.y - radius * 1.15;
+      ctx.fillStyle = COLORS.package;
+      ctx.strokeStyle = COLORS.selection;
+      ctx.lineWidth = 1.5;
+      ctx.fillRect(bx, by, 12, 12);
+      ctx.strokeRect(bx, by, 12, 12);
+    }
+  }
+}

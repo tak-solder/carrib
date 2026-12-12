@@ -1,1 +1,65 @@
 # carrib
+
+A real-time 1v1 browser game prototype that runs on Cloudflare Workers and Durable Objects.
+
+Each player commands three squads on a grid. Squads pick up packages that appear near the center and carry them back to their home column to score. Players can also drop walls to force the other side to take the long way around. The player with more points after three minutes wins.
+
+This is an early prototype. Rules and numbers are still being tuned.
+
+## How to play
+
+1. Open the page and press **部屋を作る** (create room).
+2. Open the same URL in a second tab or send it to a friend.
+3. Once both players are in, a 5-second countdown starts. During it, each player picks the starting cells of their squads in their own home row. Squads you do not move stay in the middle of the row. Neither player sees the other's placement until the match starts.
+
+Controls (PC only):
+
+- Each player sees the board turned so that their own home is the bottom row and the opponent's is the top row.
+- `1` / `2` / `3` or click one of your squads to select it.
+- During the countdown, click a cell of your home row to put the selected squad there. The next squad is selected after each placement.
+- Left-click a cell to send the selected squad there. Squads pick up a package when they walk over it. Hold Shift to send it onto a cell where another of your squads stands.
+- Right-click a cell, or press `W` and then left-click, to place a wall.
+- Deliver a package to your home row to score. With a carrying squad selected, clicking any of your home cells sends it there, even one where another squad stands.
+
+Wall rules:
+
+- Each player regains one wall every 10 seconds, up to 5 in stock.
+- The more of your squads stand in your home column, the faster walls come back.
+- Walls cannot go on home columns or on cells with a squad or package.
+- A wall that would split the board into separate areas is refused.
+
+## Development
+
+Requirements: Node.js 22+ and pnpm.
+
+```sh
+pnpm install
+pnpm dev          # builds the client and starts `wrangler dev` on http://localhost:8787
+pnpm dev:client   # optional: rebuild the client on change (run in another terminal)
+pnpm test         # rule tests
+pnpm typecheck
+```
+
+`wrangler dev` runs Durable Objects locally, so two browser tabs on `localhost:8787` can play each other without a Cloudflare account.
+
+## Project layout
+
+| Path                       | What it holds                                                                                |
+| -------------------------- | -------------------------------------------------------------------------------------------- |
+| `src/shared/config.ts`     | All tunable rules (board size, speeds, wall stock, match length)                             |
+| `src/shared/game.ts`       | The simulation: `createMatch`, `applyCommand`, `step`                                        |
+| `src/shared/types.ts`      | Game state and the `Command` type players send                                               |
+| `src/shared/protocol.ts`   | WebSocket messages and input validation                                                      |
+| `src/shared/ai.ts`         | The `Controller` interface for AI opponents and the driver that asks them for decisions      |
+| `src/shared/bots/`         | Built-in bots (`simple.ts`: a rule bot that fetches packages and never builds walls)         |
+| `src/worker/`              | Worker entry point and the `MatchRoom` Durable Object (one per room)                         |
+| `src/worker/seats.ts`      | Who sits in each seat (a person or an AI) and when seats are freed                           |
+| `src/worker/rate-limit.ts` | Per-socket message rate limit                                                                |
+| `src/client/`              | Browser client (Canvas 2D). `view.ts` turns the board so each player's home is at the bottom |
+| `client/`                  | Static HTML and CSS                                                                          |
+
+The server is authoritative. Browsers only send commands (`move` a squad to a cell, `placeWall` on a cell), and the Durable Object validates them, runs the simulation and broadcasts snapshots. AI opponents produce the same commands: a seat can hold a person or an AI, and the room asks the AI for a decision at an interval set by its difficulty (`aiDecisionIntervalMs` in `src/shared/config.ts`) without pausing the match.
+
+## Playing against the bot
+
+There is no button for it yet. Open a new room with `opponent=bot` added to the URL, for example `http://localhost:8787/?room=TEST1&opponent=bot`. The match starts right away against the simple bot. This only works for a room nobody is in yet.

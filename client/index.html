@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>carrib</title>
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <main>
+      <h1>carrib</h1>
+
+      <section id="lobby" hidden>
+        <p>部屋を作って、表示されたリンクをもう1つのタブで開くと対戦できます。</p>
+        <button id="create-room" type="button">部屋を作る</button>
+        <form id="join-form">
+          <input id="join-code" placeholder="部屋コード" maxlength="8" autocomplete="off" />
+          <button type="submit">参加する</button>
+        </form>
+      </section>
+
+      <section id="game" hidden>
+        <div id="room-info"></div>
+        <div id="hud">
+          <div class="player p0">
+            <span class="name">青</span><span class="bot" id="bot-0" hidden>（ボット）</span>
+            <span id="score-0">0</span>点 / 壁 <span id="walls-0">0</span>
+          </div>
+          <div id="clock">--:--</div>
+          <div class="player p1">
+            <span class="name">赤</span><span class="bot" id="bot-1" hidden>（ボット）</span>
+            <span id="score-1">0</span>点 / 壁 <span id="walls-1">0</span>
+          </div>
+        </div>
+        <canvas id="board"></canvas>
+        <div id="status"></div>
+        <button id="rematch" type="button" hidden>もう一度</button>
+        <details id="help" open>
+          <summary>操作</summary>
+          <ul>
+            <li>下の列があなたの陣地、上の列が相手の陣地</li>
+            <li>
+              開始前のカウントダウン中は、小隊を選んで自陣のマスをクリックすると初期位置を変えられる（相手の配置は開始まで見えない。置かなければ中央に並ぶ）
+            </li>
+            <li>1 / 2 / 3 キー、または自分の小隊をクリックして選ぶ</li>
+            <li>
+              マスを左クリックすると、選んだ小隊がそこへ向かう（荷物は通ると拾う。Shift
+              を押しながらなら、ほかの小隊がいるマスにも向かう）
+            </li>
+            <li>右クリックしたマスにすぐ壁を置く（W キーで壁モードにしてから左クリックでも置ける）</li>
+            <li>
+              荷物を自陣（下の列）へ運ぶと得点。荷物を持った小隊を選んでいるときは、ほかの小隊がいる自陣のマスをクリックしても運び込む
+            </li>
+          </ul>
+        </details>
+      </section>
+    </main>
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

@@ -1,0 +1,397 @@
+import type { GameConfig } from "../shared/config";
+import { isHomeCell } from "../shared/game";
+import {
+  HEARTBEAT_PING,
+  HEARTBEAT_PONG,
+  ROOM_CODE_PATTERN,
+  type ClientMessage,
+  type ServerMessage,
+} from "../shared/protocol";
+import type { Cell, Command, CommandRejection, PlayerIndex, PublicMatchState } from "../shared/types";
+import { CELL_SIZE, render } from "./render";
+import { fromScreenCell, screenSize, unitIndex, unitIndexForNumber, unitNumber } from "./view";
+
+const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+
+const REJECTION_TEXT: Record<CommandRejection | "bad_message" | "rate_limited", string> = {
+  not_playing: "試合中ではありません",
+  not_placing: "小隊を置けるのは開始前だけです",
+  not_your_home: "小隊は自陣（下の列）にだけ置けます",
+  unknown_unit: "その小隊はいません",
+  not_your_unit: "相手の小隊は動かせません",
+  out_of_bounds: "盤の外です",
+  blocked: "壁があります",
+  occupied: "小隊か荷物がいるマスには置けません",
+  home_zone: "陣地には壁を置けません",
+  no_stock: "壁のストックがありません",
+  would_split_board: "盤を分断する置き方はできません",
+  bad_message: "不正な操作です",
+  rate_limited: "操作が速すぎます。少し待ってください",
+};
+
+const ROOM_FULL_TEXT = "この部屋は満員です";
+const PING_INTERVAL_MS = 15_000;
+/** With no message from the room for this long, reconnect. */
+const SILENCE_TIMEOUT_MS = 40_000;
+/** Close codes after which reconnecting would not help. */
+const NO_RETRY_CODES = new Set([4000, 4001]);
+
+const PLAYER_ID_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+
+function randomId(length: number, alphabet: string): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(length));
+  return Array.from(bytes, (b) => alphabet[b % alphabet.length]).join("");
+}
+
+const roomFromUrl = new URLSearchParams(location.search).get("room")?.toUpperCase() ?? null;
+
+function goToRoom(code: string): void {
+  location.search = `?room=${encodeURIComponent(code)}`;
+}
+
+if (roomFromUrl && ROOM_CODE_PATTERN.test(roomFromUrl)) {
+  void resolvePlayerId(roomFromUrl).then((playerId) => startGame(roomFromUrl, playerId));
+} else {
+  showLobby();
+}
+
+function showLobby(): void {
+  $("lobby").hidden = false;
+  $("create-room").addEventListener("click", () => {
+    // No 0/O/1/I to keep codes easy to read aloud.
+    goToRoom(randomId(6, "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"));
+  });
+  $<HTMLFormElement>("join-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const code = $<HTMLInputElement>("join-code").value.trim().toUpperCase();
+    if (ROOM_CODE_PATTERN.test(code)) goToRoom(code);
+  });
+}
+
+/**
+ * One id per tab, so two tabs in the same browser are two different players
+ * and a reload keeps your seat. Browsers copy sessionStorage when a tab is
+ * duplicated, so ask other open tabs whether they already use the stored id
+ * and pick a new one if so.
+ */
+async function resolvePlayerId(room: string): Promise<string> {
+  const storageKey = `carrib:player:${room}`;
+  let playerId = sessionStorage.getItem(storageKey);
+  const channel = new BroadcastChannel(`carrib:tabs:${room}`);
+  if (playerId) {
+    const asked = playerId;
+    const taken = await new Promise<boolean>((resolve) => {
+      const timer = setTimeout(() => resolve(false), 200);
+      channel.onmessage = (event: MessageEvent<{ type: string; id: string }>) => {
+        if (event.data.type === "taken" && event.data.id === asked) {
+          clearTimeout(timer);
+          resolve(true);
+        }
+      };
+      channel.postMessage({ type: "probe", id: asked });
+    });
+    if (taken) playerId = null;
+  }
+  if (!playerId) {
+    playerId = randomId(24, PLAYER_ID_ALPHABET);
+    sessionStorage.setItem(storageKey, playerId);
+  }
+  const mine = playerId;
+  channel.onmessage = (event: MessageEvent<{ type: string; id: string }>) => {
+    if (event.data.type === "probe" && event.data.id === mine) channel.postMessage({ type: "taken", id: mine });
+  };
+  return mine;
+}
+
+function formatClock(ms: number): string {
+  const total = Math.max(0, Math.ceil(ms / 1000));
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
+}
+
+function startGame(room: string, playerId: string): void {
+  $("game").hidden = false;
+  const info = $("room-info");
+  info.append("部屋 ");
+  const code = document.createElement("code");
+  code.textContent = room;
+  const infoNote = document.createElement("span");
+  info.append(code, infoNote);
+
+  const canvas = $<HTMLCanvasElement>("board");
+  const ctx = canvas.getContext("2d")!;
+  const status = $("status");
+  const rematch = $<HTMLButtonElement>("rematch");
+
+  let config: GameConfig | null = null;
+  let you: PlayerIndex | null = null;
+  let match: PublicMatchState | null = null;
+  let connected: [boolean, boolean] = [false, false];
+  let rematchVotes: [boolean, boolean] = [false, false];
+  let bots: [boolean, boolean] = [false, false];
+  let snapshotAt = performance.now();
+  let selectedIndex = 0;
+  let wallMode = false;
+  let hover: Cell | null = null;
+  let notice: { text: string; until: number } | null = null;
+  /** Fatal message shown instead of the normal status. */
+  let stopped: string | null = null;
+  /** Last `targetBlockedAtMs` seen per unit, to notice new stops. */
+  const seenBlocks = new Map<string, number | null>();
+
+  const showNotice = (text: string) => {
+    notice = { text, until: performance.now() + 2000 };
+  };
+
+  /** Swap the game for a short message and a way back to the lobby. */
+  const showRoomFull = () => {
+    for (const id of ["room-info", "hud", "board", "rematch", "help"]) $(id).hidden = true;
+    const back = document.createElement("a");
+    back.href = "/";
+    back.textContent = "トップに戻って別の部屋を作る";
+    status.after(back);
+  };
+
+  const protocol = location.protocol === "https:" ? "wss:" : "ws:";
+  const query = new URLSearchParams({ player: playerId });
+  // Testing hook: `?room=CODE&opponent=bot` asks for an AI opponent in an empty room.
+  if (new URLSearchParams(location.search).get("opponent") === "bot") query.set("opponent", "bot");
+  const socketUrl = `${protocol}//${location.host}/api/rooms/${room}/ws?${query}`;
+
+  let socket: WebSocket;
+  let lastMessageAt = performance.now();
+  let retryDelayMs = 1_000;
+
+  const send = (message: ClientMessage) => {
+    if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
+  };
+  const sendCommand = (command: Command) => send({ type: "command", command });
+
+  const onState = (next: PublicMatchState | null) => {
+    if (next && you !== null) {
+      for (const unit of next.units) {
+        if (unit.owner !== you) continue;
+        const before = seenBlocks.get(unit.id);
+        if (before !== undefined && unit.targetBlockedAtMs !== null && unit.targetBlockedAtMs !== before) {
+          showNotice("目的地に壁が置かれたので止まりました");
+        }
+        seenBlocks.set(unit.id, unit.targetBlockedAtMs);
+      }
+    } else {
+      seenBlocks.clear();
+    }
+    match = next;
+  };
+
+  const connect = () => {
+    const ws = new WebSocket(socketUrl);
+    socket = ws;
+    lastMessageAt = performance.now();
+    ws.addEventListener("open", () => {
+      retryDelayMs = 1_000;
+    });
+    ws.addEventListener("message", (event) => {
+      if (ws !== socket) return;
+      lastMessageAt = performance.now();
+      if (event.data === HEARTBEAT_PONG) return;
+      const message = JSON.parse(String(event.data)) as ServerMessage;
+      switch (message.type) {
+        case "welcome":
+          config = message.config;
+          // Start with squad number 1 selected, whichever side you play.
+          // A reconnect keeps the current selection.
+          if (you === null) selectedIndex = unitIndexForNumber(config, message.you, 1);
+          you = message.you;
+          canvas.width = screenSize(config).cols * CELL_SIZE;
+          canvas.height = screenSize(config).rows * CELL_SIZE;
+          document.querySelectorAll("#hud .player").forEach((el) => el.classList.remove("you"));
+          document.querySelector(`#hud .p${you}`)?.classList.add("you");
+          break;
+        case "room_full":
+          stopped = ROOM_FULL_TEXT;
+          showRoomFull();
+          break;
+        case "state":
+          onState(message.match);
+          connected = message.connected;
+          rematchVotes = message.rematchVotes;
+          bots = message.bots;
+          snapshotAt = performance.now();
+          break;
+        case "rejected":
+          showNotice(REJECTION_TEXT[message.reason]);
+          break;
+      }
+    });
+    ws.addEventListener("close", (event) => {
+      // Ignore a socket we already gave up on and replaced.
+      if (ws !== socket || stopped) return;
+      if (NO_RETRY_CODES.has(event.code)) {
+        if (event.code === 4001) {
+          stopped = "別のタブでこの席に入り直しました";
+        } else {
+          stopped = ROOM_FULL_TEXT;
+          showRoomFull();
+        }
+        return;
+      }
+      // Keep the last picture on screen and try again with a growing delay.
+      setTimeout(connect, retryDelayMs);
+      retryDelayMs = Math.min(retryDelayMs * 2, 10_000);
+    });
+  };
+  connect();
+
+  setInterval(() => {
+    if (socket.readyState !== WebSocket.OPEN) return;
+    if (performance.now() - lastMessageAt > SILENCE_TIMEOUT_MS) {
+      // The connection looks dead (sleep, network change). Start over now
+      // instead of waiting for the browser to notice.
+      socket.close();
+      connect();
+      return;
+    }
+    socket.send(HEARTBEAT_PING);
+  }, PING_INTERVAL_MS);
+
+  const ownUnits = () => (match && you !== null ? match.units.filter((u) => u.owner === you) : []);
+
+  /** The board cell under the mouse. The board is turned on screen, see view.ts. */
+  const cellAt = (event: MouseEvent): Cell | null => {
+    if (!config || you === null) return null;
+    const { cols, rows } = screenSize(config);
+    const rect = canvas.getBoundingClientRect();
+    const x = Math.floor(((event.clientX - rect.left) / rect.width) * cols);
+    const y = Math.floor(((event.clientY - rect.top) / rect.height) * rows);
+    return fromScreenCell(config, you, { x, y });
+  };
+
+  canvas.addEventListener("mousemove", (event) => {
+    hover = cellAt(event);
+  });
+  canvas.addEventListener("mouseleave", () => {
+    hover = null;
+  });
+  canvas.addEventListener("contextmenu", (event) => {
+    event.preventDefault();
+    const cell = cellAt(event);
+    if (cell) sendCommand({ type: "placeWall", at: cell });
+  });
+  canvas.addEventListener("click", (event) => {
+    const cell = cellAt(event);
+    if (!cell) return;
+    if (wallMode) {
+      sendCommand({ type: "placeWall", at: cell });
+      wallMode = false;
+      return;
+    }
+    const units = ownUnits();
+    const unit = units[selectedIndex];
+    const clicked = units.findIndex((u) => u.x === cell.x && u.y === cell.y);
+    if (match?.phase === "countdown") {
+      // Before the match: clicking a unit selects it, clicking a free cell of
+      // your home row puts the selected unit there and moves on to the next.
+      if (clicked >= 0) {
+        selectedIndex = clicked;
+      } else if (unit && config && you !== null) {
+        sendCommand({ type: "placeUnit", unitId: unit.id, at: cell });
+        // Move on in the order of the numbers drawn on the squads.
+        const next = (unitNumber(config, you, unitIndex(unit.id)) % units.length) + 1;
+        const wanted = unitIndexForNumber(config, you, next);
+        const position = units.findIndex((u) => unitIndex(u.id) === wanted);
+        if (position >= 0) selectedIndex = position;
+      }
+      return;
+    }
+    // Clicking another of your units selects it, except with Shift held, or
+    // when the selected unit carries a package and the cell is in your home
+    // row: then the click means "deliver here".
+    const delivering = unit?.carrying != null && config !== null && you !== null && isHomeCell(config, cell, you);
+    if (clicked >= 0 && clicked !== selectedIndex && !event.shiftKey && !delivering) {
+      selectedIndex = clicked;
+      return;
+    }
+    if (unit) sendCommand({ type: "move", unitId: unit.id, to: cell });
+  });
+  window.addEventListener("keydown", (event) => {
+    if (event.key >= "1" && event.key <= "9") {
+      if (!config || you === null) return;
+      // Keys follow the numbers drawn on the squads (see unitNumber in view.ts).
+      const wanted = unitIndexForNumber(config, you, Number(event.key));
+      const position = ownUnits().findIndex((u) => unitIndex(u.id) === wanted);
+      if (position >= 0) selectedIndex = position;
+    } else if (event.key === "w" || event.key === "W") {
+      wallMode = !wallMode;
+    } else if (event.key === "Escape") {
+      wallMode = false;
+    }
+  });
+  rematch.addEventListener("click", () => send({ type: "rematch" }));
+
+  const updateRoomInfo = () => {
+    const opponent = you === 0 ? 1 : 0;
+    infoNote.textContent =
+      you === null
+        ? ""
+        : bots[opponent]
+          ? " ・ 相手はボットです"
+          : !match && !connected[opponent]
+            ? " ・ 相手にこのページのURLを送ってください"
+            : "";
+    for (const p of [0, 1] as const) $(`bot-${p}`).hidden = !bots[p];
+  };
+
+  const statusText = (now: number): string => {
+    if (notice && now < notice.until) return notice.text;
+    if (!match) return connected[0] && connected[1] ? "" : "相手の参加を待っています…";
+    const opponent = you === 0 ? 1 : 0;
+    if (!connected[opponent]) return "相手の接続が切れています";
+    if (match.phase === "countdown") {
+      const seconds = Math.ceil(match.countdownRemainingMs / 1000);
+      return `自陣（下の列）のマスをクリックして小隊を置く ・ 開始まで ${seconds}`;
+    }
+    if (match.phase === "finished") {
+      const result = match.winner === "draw" ? "引き分け" : match.winner === you ? "あなたの勝ち" : "あなたの負け";
+      const waiting = you !== null && rematchVotes[you] ? "（相手を待っています）" : "";
+      return `${result}${waiting}`;
+    }
+    return wallMode ? "壁モード: 置くマスをクリック（Esc で戻る）" : "";
+  };
+
+  const frame = () => {
+    const now = performance.now();
+    const since = now - snapshotAt;
+    if (config && you !== null && !stopped) updateRoomInfo();
+    if (config && you !== null && !match) {
+      render(ctx, { config, match: null, you, selectedUnitId: null, hover: null, wallMode: false, sinceSnapshotMs: 0 });
+    }
+    if (config && match && you !== null) {
+      const selected = ownUnits()[selectedIndex];
+      render(ctx, {
+        config,
+        match,
+        you,
+        selectedUnitId: selected?.id ?? null,
+        hover,
+        wallMode,
+        sinceSnapshotMs: since,
+      });
+      const running = match.phase === "playing" ? since : 0;
+      $("clock").textContent = formatClock(config.matchDurationMs - match.elapsedMs - running);
+      for (const p of [0, 1] as const) {
+        $(`score-${p}`).textContent = String(match.players[p].score);
+        $(`walls-${p}`).textContent = String(match.players[p].wallStock);
+      }
+      canvas.classList.toggle("wall-mode", wallMode);
+    }
+    rematch.hidden = match?.phase !== "finished" || (you !== null && rematchVotes[you]);
+    if (stopped) {
+      status.textContent = stopped;
+    } else if (socket.readyState === WebSocket.OPEN) {
+      status.textContent = statusText(now);
+    } else {
+      status.textContent = "接続が切れました。つなぎ直しています…";
+    }
+    requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
+}
