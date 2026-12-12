@@ -18,6 +18,8 @@ function unit(state: MatchState, id: string) {
 
 const status = (): RoomStatus => ({ connected: [true, true], rematchVotes: [false, false], bots: [false, false] });
 
+const observe = (): Observation => ({ config, you: 1, match: toPublicState(createMatch(config, 1), 1) });
+
 const place = (state: MatchState, player: PlayerIndex, unitId: string, x: number, y: number) =>
   applyCommand(config, state, player, { type: "placeUnit", unitId, at: { x, y } });
 
@@ -131,7 +133,6 @@ describe("AI placement", () => {
       },
     };
     const driver = new ControllerDriver(controller, 1_000);
-    const observe = (): Observation => ({ config, you: 1, match: toPublicState(createMatch(config, 1), 1) });
     const applied: Command[][] = [];
     driver.pollPlacement(observe, (c) => applied.push(c));
     driver.pollPlacement(observe, (c) => applied.push(c));
