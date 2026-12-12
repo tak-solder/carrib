@@ -101,6 +101,11 @@ async function resolvePlayerId(room: string): Promise<string> {
   return mine;
 }
 
+function formatClock(ms: number): string {
+  const total = Math.max(0, Math.ceil(ms / 1000));
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
+}
+
 function startGame(room: string, playerId: string): void {
   $("game").hidden = false;
   const info = $("room-info");
@@ -280,8 +285,7 @@ function startGame(room: string, playerId: string): void {
     // Clicking another of your units selects it, except with Shift held, or
     // when the selected unit carries a package and the cell is in your home
     // row: then the click means "deliver here".
-    const delivering =
-      unit?.carrying != null && config !== null && you !== null && isHomeCell(config, cell, you);
+    const delivering = unit?.carrying != null && config !== null && you !== null && isHomeCell(config, cell, you);
     if (clicked >= 0 && clicked !== selectedIndex && !event.shiftKey && !delivering) {
       selectedIndex = clicked;
       return;
@@ -299,11 +303,6 @@ function startGame(room: string, playerId: string): void {
     }
   });
   rematch.addEventListener("click", () => send({ type: "rematch" }));
-
-  const formatClock = (ms: number) => {
-    const total = Math.max(0, Math.ceil(ms / 1000));
-    return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
-  };
 
   const updateRoomInfo = () => {
     const opponent = you === 0 ? 1 : 0;

@@ -2,9 +2,7 @@ import type { GameConfig } from "./config";
 import type { Command, CommandRejection, PlayerIndex, PublicMatchState } from "./types";
 
 /** Messages a browser sends to its match room. */
-export type ClientMessage =
-  | { type: "command"; command: Command }
-  | { type: "rematch" };
+export type ClientMessage = { type: "command"; command: Command } | { type: "rematch" };
 
 /** Messages a match room sends to a browser. */
 export type ServerMessage =

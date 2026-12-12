@@ -19,9 +19,7 @@ export function screenSize(config: GameConfig): { cols: number; rows: number } {
 
 /** Turns a board point into a screen point, both in cell units. */
 export function toScreenPoint(config: GameConfig, you: PlayerIndex, point: Cell): Cell {
-  return you === 0
-    ? { x: point.y, y: config.boardWidth - point.x }
-    : { x: config.boardHeight - point.y, y: point.x };
+  return you === 0 ? { x: point.y, y: config.boardWidth - point.x } : { x: config.boardHeight - point.y, y: point.x };
 }
 
 /** The screen cell that shows a board cell. */

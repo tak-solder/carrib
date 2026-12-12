@@ -40,7 +40,12 @@ describe("board view", () => {
 
   it.each(players)("returns null for clicks outside the board, for player %i", (you) => {
     const { cols, rows } = screenSize(config);
-    for (const screen of [{ x: -1, y: 0 }, { x: 0, y: -1 }, { x: cols, y: 0 }, { x: 0, y: rows }]) {
+    for (const screen of [
+      { x: -1, y: 0 },
+      { x: 0, y: -1 },
+      { x: cols, y: 0 },
+      { x: 0, y: rows },
+    ]) {
       expect(fromScreenCell(config, you, screen)).toBeNull();
     }
   });

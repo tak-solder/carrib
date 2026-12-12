@@ -29,19 +29,40 @@ h1 {
   margin: 8px 0;
   font-variant-numeric: tabular-nums;
 }
-#hud .p0 .name { color: var(--p0); font-weight: bold; }
-#hud .p1 .name { color: var(--p1); font-weight: bold; }
-#hud .you::after { content: "（あなた）"; font-size: 0.85em; }
-#clock { font-size: 1.4rem; font-weight: bold; }
+#hud .p0 .name {
+  color: var(--p0);
+  font-weight: bold;
+}
+#hud .p1 .name {
+  color: var(--p1);
+  font-weight: bold;
+}
+#hud .you::after {
+  content: "（あなた）";
+  font-size: 0.85em;
+}
+#clock {
+  font-size: 1.4rem;
+  font-weight: bold;
+}
 #board {
   display: block;
   cursor: pointer;
   border-radius: 4px;
 }
-#board.wall-mode { cursor: crosshair; }
-#status { min-height: 1.5em; margin: 8px 0; }
-#room-info { font-size: 0.9rem; }
-#room-info code { user-select: all; }
+#board.wall-mode {
+  cursor: crosshair;
+}
+#status {
+  min-height: 1.5em;
+  margin: 8px 0;
+}
+#room-info {
+  font-size: 0.9rem;
+}
+#room-info code {
+  user-select: all;
+}
 #rematch {
   margin-bottom: 12px;
 }
