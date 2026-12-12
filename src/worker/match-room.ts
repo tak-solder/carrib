@@ -16,7 +16,10 @@ import {
   SLOTS,
   addAiRematchVotes,
   claimHumanSeat,
+  hasHumanSeat,
+  isSocketAlive,
   releaseDisconnected,
+  restoreSeats,
   seatsReady,
   type Seat,
   type Seats,
@@ -39,6 +42,11 @@ interface SavedRoom {
 const STORAGE_KEY = "room";
 /** Clients ping every 15 s; a socket silent for this long is treated as gone. */
 const HEARTBEAT_TIMEOUT_MS = 45_000;
+/**
+ * When the last person leaves a running match (a reload, a short network
+ * drop), keep the match this long so they can come back to it.
+ */
+const EMPTY_ROOM_GRACE_MS = 30_000;
 /** Per socket: bursts of 20 messages, then 10 per second. */
 const RATE_CAPACITY = 20;
 const RATE_PER_SECOND = 10;
@@ -62,6 +70,10 @@ export class MatchRoom extends DurableObject<unknown> {
   private lastTickAt = 0;
   private drivers = new Map<PlayerIndex, ControllerDriver>();
   private readonly limiters = new WeakMap<WebSocket, RateLimiter>();
+  /** Sockets whose disconnect was already handled, so it runs only once. */
+  private readonly gone = new WeakSet<WebSocket>();
+  /** When the last person left a running match, or `null`. */
+  private emptySinceMs: number | null = null;
 
   constructor(ctx: DurableObjectState, env: unknown) {
     super(ctx, env);
@@ -79,6 +91,12 @@ export class MatchRoom extends DurableObject<unknown> {
         const att = ws.deserializeAttachment() as SocketAttachment | null;
         if (att) this.seats[att.slot] = { kind: "human", playerId: att.playerId };
       }
+      // After a restart, nobody should wait for a person who is not coming back.
+      restoreSeats(this.seats, this.rematchVotes, (slot) => this.isConnected(slot));
+      if (!hasHumanSeat(this.seats)) {
+        this.match = null;
+        await this.ctx.storage.deleteAll();
+      }
     });
   }
 
@@ -91,6 +109,9 @@ export class MatchRoom extends DurableObject<unknown> {
     if (!PLAYER_ID_PATTERN.test(playerId)) {
       return new Response("Invalid player id", { status: 400 });
     }
+
+    // Free seats held by sockets that went silent (for example a sleeping laptop).
+    await this.dropSilentSockets(Date.now());
 
     const pair = new WebSocketPair();
     const [client, server] = [pair[0], pair[1]];
@@ -110,7 +131,14 @@ export class MatchRoom extends DurableObject<unknown> {
     }
 
     // A reload in the same tab replaces the old connection for that seat.
-    for (const ws of this.socketsFor(slot)) ws.close(4001, "replaced");
+    for (const ws of this.socketsFor(slot)) {
+      if (ws === server) continue;
+      try {
+        ws.close(4001, "replaced");
+      } catch {
+        // Already closed.
+      }
+    }
     server.serializeAttachment({ playerId, slot, connectedAtMs: Date.now() } satisfies SocketAttachment);
     this.send(server, { type: "welcome", you: slot, config: this.config });
 
@@ -138,6 +166,7 @@ export class MatchRoom extends DurableObject<unknown> {
       if (this.match?.phase !== "finished") return;
       this.rematchVotes[att.slot] = true;
       addAiRematchVotes(this.seats, this.rematchVotes);
+      await this.dropSilentSockets(Date.now());
       if (this.rematchVotes[0] && this.rematchVotes[1] && seatsReady(this.seats, (s) => this.isConnected(s))) {
         this.startMatch();
       }
@@ -157,6 +186,15 @@ export class MatchRoom extends DurableObject<unknown> {
   }
 
   override async webSocketClose(ws: WebSocket): Promise<void> {
+    // When the browser closes first, answer its close frame. Otherwise its
+    // socket stays in CLOSING until it times out.
+    if (ws.readyState !== WebSocket.CLOSED) {
+      try {
+        ws.close(1000, "bye");
+      } catch {
+        // Already closed.
+      }
+    }
     await this.onDisconnect(ws);
   }
 
@@ -175,16 +213,17 @@ export class MatchRoom extends DurableObject<unknown> {
   }
 
   private async onDisconnect(closed: WebSocket): Promise<void> {
-    const open = (ws: WebSocket) => ws !== closed && ws.readyState === WebSocket.OPEN;
-    const anyoneLeft = this.ctx.getWebSockets().some((ws) => open(ws) && ws.deserializeAttachment());
-    if (!anyoneLeft) {
+    if (this.gone.has(closed)) return;
+    this.gone.add(closed);
+    if (!this.anyoneHere(closed)) {
+      if (this.isRunning()) {
+        // Keep the match for a while: this may be a reload. tick() drops the
+        // room if nobody comes back within EMPTY_ROOM_GRACE_MS.
+        this.emptySinceMs = Date.now();
+        return;
+      }
       // Everyone left: drop the room so the object can go idle.
-      this.stopLoop();
-      this.match = null;
-      this.seats = [null, null];
-      this.rematchVotes = [false, false];
-      this.resetDrivers();
-      await this.ctx.storage.deleteAll();
+      await this.resetRoom();
       return;
     }
     if (!this.match || this.match.phase === "finished") {
@@ -193,6 +232,36 @@ export class MatchRoom extends DurableObject<unknown> {
     }
     await this.save();
     this.broadcast(closed);
+  }
+
+  private isRunning(): boolean {
+    return this.match !== null && this.match.phase !== "finished";
+  }
+
+  /** True if any person is still connected, not counting `exclude`. */
+  private anyoneHere(exclude?: WebSocket): boolean {
+    return SLOTS.some((slot) => this.seats[slot]?.kind === "human" && this.isConnected(slot, exclude));
+  }
+
+  private async resetRoom(): Promise<void> {
+    this.stopLoop();
+    this.match = null;
+    this.seats = [null, null];
+    this.rematchVotes = [false, false];
+    this.emptySinceMs = null;
+    this.resetDrivers();
+    await this.ctx.storage.deleteAll();
+  }
+
+  private lastHeardMs(ws: WebSocket, att: SocketAttachment): number {
+    const lastPing = this.ctx.getWebSocketAutoResponseTimestamp(ws)?.getTime() ?? 0;
+    return Math.max(lastPing, att.connectedAtMs);
+  }
+
+  private isAlive(ws: WebSocket, now = Date.now()): boolean {
+    const att = ws.deserializeAttachment() as SocketAttachment | null;
+    if (!att || this.gone.has(ws)) return false;
+    return isSocketAlive(ws.readyState === WebSocket.OPEN, this.lastHeardMs(ws, att), now, HEARTBEAT_TIMEOUT_MS);
   }
 
   private socketsFor(slot: PlayerIndex): WebSocket[] {
@@ -204,7 +273,7 @@ export class MatchRoom extends DurableObject<unknown> {
 
   private isConnected(slot: PlayerIndex, exclude?: WebSocket): boolean {
     if (this.seats[slot]?.kind === "ai") return true;
-    return this.socketsFor(slot).some((ws) => ws !== exclude && ws.readyState === WebSocket.OPEN);
+    return this.socketsFor(slot).some((ws) => ws !== exclude && this.isAlive(ws));
   }
 
   private startMatch(): void {
@@ -222,7 +291,10 @@ export class MatchRoom extends DurableObject<unknown> {
     }
     this.stopLoop();
     this.lastTickAt = Date.now();
-    this.loop = setInterval(() => void this.tick(), this.config.tickMs);
+    this.emptySinceMs = null;
+    this.loop = setInterval(() => {
+      this.tick().catch((error: unknown) => console.error("tick failed", error));
+    }, this.config.tickMs);
   }
 
   private resetDrivers(): void {
@@ -239,7 +311,17 @@ export class MatchRoom extends DurableObject<unknown> {
     this.lastTickAt = now;
     step(this.config, match, dt);
     if (match.phase === "playing") this.pollControllers(match);
-    this.dropSilentSockets(now);
+    await this.dropSilentSockets(now);
+    if (this.match !== match) return;
+    if (this.anyoneHere()) {
+      this.emptySinceMs = null;
+    } else {
+      this.emptySinceMs ??= now;
+      if (now - this.emptySinceMs > EMPTY_ROOM_GRACE_MS) {
+        await this.resetRoom();
+        return;
+      }
+    }
     this.broadcast();
     if (match.phase === "finished") {
       this.stopLoop();
@@ -254,7 +336,13 @@ export class MatchRoom extends DurableObject<unknown> {
   /** Asks AI seats for decisions without waiting for their answers. */
   private pollControllers(match: MatchState): void {
     for (const [slot, driver] of this.drivers) {
-      const observe = (): Observation => ({ config: this.config, you: slot, match: toPublicState(match) });
+      // A deep copy, so a controller that takes its time (or edits what it was
+      // given) never sees or changes the live state.
+      const observe = (): Observation => ({
+        config: this.config,
+        you: slot,
+        match: structuredClone(toPublicState(match)),
+      });
       driver.poll(match.elapsedMs, observe, (commands) => {
         // The answer may arrive after the match ended or a new one began.
         if (this.match !== match || match.phase !== "playing") return;
@@ -265,15 +353,16 @@ export class MatchRoom extends DurableObject<unknown> {
   }
 
   /** Closes sockets whose browser stopped answering pings (sleep, lost network). */
-  private dropSilentSockets(now: number): void {
+  private async dropSilentSockets(now: number): Promise<void> {
     for (const ws of this.ctx.getWebSockets()) {
       const att = ws.deserializeAttachment() as SocketAttachment | null;
-      if (!att || ws.readyState !== WebSocket.OPEN) continue;
-      const lastPing = this.ctx.getWebSocketAutoResponseTimestamp(ws)?.getTime() ?? att.connectedAtMs;
-      if (now - Math.max(lastPing, att.connectedAtMs) > HEARTBEAT_TIMEOUT_MS) {
+      if (!att || ws.readyState !== WebSocket.OPEN || this.gone.has(ws) || this.isAlive(ws, now)) continue;
+      try {
         ws.close(4002, "timeout");
-        void this.onDisconnect(ws);
+      } catch {
+        // Already closing.
       }
+      await this.onDisconnect(ws);
     }
   }
 
