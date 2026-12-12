@@ -10,7 +10,9 @@
     "dev:client": "node scripts/build-client.mjs --watch",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.client.json",
-    "deploy": "node scripts/build-client.mjs && wrangler deploy"
+    "deploy": "node scripts/build-client.mjs && wrangler deploy",
+    "test:rules": "vitest run --project rules",
+    "test:worker": "vitest run --project worker"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261210.1",

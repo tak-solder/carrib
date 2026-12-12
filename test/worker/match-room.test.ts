@@ -1,0 +1,204 @@
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { createTestHarness } from "wrangler";
+import { DEFAULT_CONFIG } from "../../src/shared/config";
+import { TestClient } from "./client";
+
+const server = createTestHarness({ workers: [{ configPath: "./wrangler.jsonc" }] });
+let base: URL;
+const open: TestClient[] = [];
+
+beforeAll(async () => {
+  base = (await server.listen()).url;
+});
+
+afterEach(async () => {
+  await Promise.all(open.splice(0).map((c) => c.close()));
+});
+
+afterAll(async () => {
+  await server.close();
+});
+
+let roomCounter = 0;
+/** A fresh room code for each test so rooms never share state. */
+const newRoom = () => `ROOM${++roomCounter}`;
+const player = (name: string) => `player-${name}-${roomCounter}`;
+
+async function join(room: string, playerId: string): Promise<TestClient> {
+  const client = await TestClient.connect(base, room, playerId);
+  open.push(client);
+  return client;
+}
+
+/** Joins two players and waits until both see the match countdown. */
+async function startMatch(room: string) {
+  const a = await join(room, player("a"));
+  await a.next("welcome");
+  const b = await join(room, player("b"));
+  await b.next("welcome");
+  for (const c of [a, b]) await c.next("state", (m) => m.match?.phase === "countdown");
+  return { a, b };
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+describe("HTTP routing", () => {
+  it("answers 404 for unknown API paths", async () => {
+    expect((await server.fetch("/api/nothing")).status).toBe(404);
+    expect((await server.fetch("/api/rooms/ABCD")).status).toBe(404);
+  });
+
+  it("rejects malformed room codes", async () => {
+    for (const code of ["ABC", "ABCDEFGHI", "AB-CD"]) {
+      expect((await server.fetch(`/api/rooms/${code}/ws`)).status).toBe(400);
+    }
+  });
+
+  it("asks for a WebSocket upgrade", async () => {
+    expect((await server.fetch("/api/rooms/ABCD/ws?player=player-http-1")).status).toBe(426);
+  });
+
+  it("rejects malformed player ids", async () => {
+    const response = await server.fetch("/api/rooms/ABCD/ws?player=bad", { headers: { Upgrade: "websocket" } });
+    expect(response.status).toBe(400);
+  });
+});
+
+describe("joining a room", () => {
+  it("seats the first player and waits for the second", async () => {
+    const a = await join(newRoom(), player("a"));
+    const welcome = await a.next("welcome");
+    expect(welcome.you).toBe(0);
+    expect(welcome.config).toEqual(DEFAULT_CONFIG);
+    const state = await a.next("state");
+    expect(state.connected).toEqual([true, false]);
+    expect(state.match).toBeNull();
+  });
+
+  it("starts the countdown when the second player joins", async () => {
+    const { a, b } = await startMatch(newRoom());
+    expect((await b.next("welcome")).you).toBe(1);
+    const state = await a.next("state", (m) => m.match !== null);
+    expect(state.connected).toEqual([true, true]);
+    expect(state.match?.units).toHaveLength(DEFAULT_CONFIG.unitsPerPlayer * 2);
+  });
+
+  it("treats room codes case-insensitively", async () => {
+    const room = newRoom();
+    const a = await join(room, player("a"));
+    await a.next("welcome");
+    const b = await join(room.toLowerCase(), player("b"));
+    expect((await b.next("welcome")).you).toBe(1);
+  });
+
+  it("turns away a third player", async () => {
+    const room = newRoom();
+    await startMatch(room);
+    const c = await join(room, player("c"));
+    await c.next("room_full");
+    await c.waitUntilClosing();
+    expect(c.messages.some((m) => m.type === "welcome")).toBe(false);
+  });
+
+  it("frees a seat when its player leaves before the match starts", async () => {
+    const room = newRoom();
+    const a = await join(room, player("a"));
+    await a.next("welcome");
+    await a.close();
+    // The room may take a moment to process the close.
+    for (let attempt = 0; ; attempt++) {
+      const b = await join(room, player("b"));
+      const welcome = await b.next("welcome");
+      if (welcome.you === 0 || attempt === 20) {
+        expect(welcome.you).toBe(0);
+        break;
+      }
+      await b.close();
+      await sleep(100);
+    }
+  });
+});
+
+describe("reconnecting", () => {
+  it("keeps the seat for a returning player and closes the old socket", async () => {
+    const room = newRoom();
+    const { a, b } = await startMatch(room);
+    const again = await join(room, player("b"));
+    expect((await again.next("welcome")).you).toBe(1);
+    await b.waitUntilClosing();
+    const state = await again.next("state", (m) => m.match !== null);
+    expect(state.connected).toEqual([true, true]);
+    await a.next("state", (m) => m.connected[1]);
+  });
+
+  it("tells the other player when someone drops during a match, and lets them back in", async () => {
+    const room = newRoom();
+    const { a, b } = await startMatch(room);
+    a.clear();
+    await b.close();
+    const dropped = await a.next("state", (m) => !m.connected[1]);
+    expect(dropped.match).not.toBeNull();
+    const back = await join(room, player("b"));
+    expect((await back.next("welcome")).you).toBe(1);
+    await a.next("state", (m) => m.connected[1]);
+  });
+
+  it("resets the room once everyone has left", async () => {
+    const room = newRoom();
+    const { a, b } = await startMatch(room);
+    await a.close();
+    await b.close();
+    for (let attempt = 0; ; attempt++) {
+      const c = await join(room, player("c"));
+      const first = await c.first();
+      if (first.type === "welcome" || attempt === 20) {
+        expect(first).toMatchObject({ type: "welcome", you: 0 });
+        const state = await c.next("state");
+        expect(state.match).toBeNull();
+        break;
+      }
+      await sleep(100);
+    }
+  });
+});
+
+describe("messages", () => {
+  it("rejects malformed messages and commands during the countdown", async () => {
+    const { a } = await startMatch(newRoom());
+    a.send("not json");
+    expect((await a.next("rejected")).reason).toBe("bad_message");
+    a.clear();
+    a.send({ type: "command", command: { type: "move", unitId: "p0-u0", to: { x: 3, y: 3 } } });
+    expect((await a.next("rejected")).reason).toBe("not_playing");
+  });
+
+  it("ignores a rematch vote before the match has finished", async () => {
+    const { a } = await startMatch(newRoom());
+    a.clear();
+    a.send({ type: "rematch" });
+    // Something the room always answers, to know the vote was handled.
+    a.send("not json");
+    await a.next("rejected");
+    expect(a.messages.some((m) => m.type === "state" && m.rematchVotes[0])).toBe(false);
+  });
+
+  it(
+    "applies valid commands once the match is playing and rejects the opponent's units",
+    async () => {
+      const { a, b } = await startMatch(newRoom());
+      await a.next("state", (m) => m.match?.phase === "playing", DEFAULT_CONFIG.countdownMs + 5_000);
+      a.send({ type: "command", command: { type: "move", unitId: "p0-u0", to: { x: 3, y: 3 } } });
+      const moved = await b.next("state", (m) =>
+        Boolean(m.match?.units.some((u) => u.id === "p0-u0" && u.target?.x === 3 && u.target.y === 3)),
+      );
+      expect(moved.match?.phase).toBe("playing");
+
+      b.send({ type: "command", command: { type: "move", unitId: "p0-u1", to: { x: 3, y: 3 } } });
+      expect((await b.next("rejected")).reason).toBe("not_your_unit");
+      b.clear();
+      b.send({ type: "command", command: { type: "placeWall", at: { x: 0, y: 0 } } });
+      expect((await b.next("rejected")).reason).toBe("home_zone");
+    },
+    DEFAULT_CONFIG.countdownMs + 15_000,
+  );
+});

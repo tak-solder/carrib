@@ -85,6 +85,15 @@ export class MatchRoom extends DurableObject<unknown> {
   }
 
   override async webSocketClose(ws: WebSocket): Promise<void> {
+    // When the browser closes first, answer its close frame. Otherwise its
+    // socket stays in CLOSING until it times out.
+    if (ws.readyState !== WebSocket.CLOSED) {
+      try {
+        ws.close(1000, "bye");
+      } catch {
+        // Already closed.
+      }
+    }
     this.onDisconnect(ws);
   }
 
