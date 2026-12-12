@@ -17,7 +17,7 @@ function deferredController() {
 
 function observation(): Observation {
   const state = createMatch(DEFAULT_CONFIG, 1);
-  return { config: DEFAULT_CONFIG, you: 1, match: toPublicState(state) };
+  return { config: DEFAULT_CONFIG, you: 1, match: toPublicState(state, 1) };
 }
 
 describe("ControllerDriver", () => {
@@ -70,7 +70,7 @@ describe("simple bot", () => {
     const rejected: unknown[] = [];
     while (state.phase !== "finished") {
       if (state.phase === "playing") {
-        const decided = decideSimple({ config: cfg, you: 1, match: toPublicState(state) });
+        const decided = decideSimple({ config: cfg, you: 1, match: toPublicState(state, 1) });
         for (const command of decided) {
           const result = applyCommand(cfg, state, 1, command);
           if (!result.ok) rejected.push({ command, result });

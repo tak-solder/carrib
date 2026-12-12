@@ -31,14 +31,22 @@ export function boardCenter(config: GameConfig): Cell {
   return { x: Math.floor(config.boardWidth / 2), y: Math.floor(config.boardHeight / 2) };
 }
 
-function startingUnits(config: GameConfig, player: PlayerIndex): Unit[] {
+/**
+ * Where a player's units stand when the countdown begins: side by side in the
+ * middle of their home zone. Units the player does not move stay here.
+ */
+export function defaultPlacement(config: GameConfig, player: PlayerIndex): Cell[] {
   const x = homeColumn(config, player);
   const firstY = Math.floor((config.boardHeight - config.unitsPerPlayer) / 2);
-  return Array.from({ length: config.unitsPerPlayer }, (_, i) => ({
+  return Array.from({ length: config.unitsPerPlayer }, (_, i) => ({ x, y: firstY + i }));
+}
+
+function startingUnits(config: GameConfig, player: PlayerIndex): Unit[] {
+  return defaultPlacement(config, player).map((cell, i) => ({
     id: `p${player}-u${i}`,
     owner: player,
-    x,
-    y: firstY + i,
+    x: cell.x,
+    y: cell.y,
     target: null,
     path: [],
     progressMs: 0,
@@ -67,10 +75,15 @@ export function createMatch(config: GameConfig, seed: number): MatchState {
   };
 }
 
-/** The part of the state that is safe to send to players and AI opponents. */
-export function toPublicState(state: MatchState): PublicMatchState {
+/**
+ * The part of the state that `viewer` may see. During the countdown that
+ * leaves out the opponent's units, so where they were placed stays secret
+ * until the match starts and both sides are shown at once.
+ */
+export function toPublicState(state: MatchState, viewer: PlayerIndex): PublicMatchState {
   const { rngState: _rng, nextId: _id, ...rest } = state;
-  return rest;
+  if (state.phase !== "countdown") return rest;
+  return { ...rest, units: state.units.filter((u) => u.owner === viewer) };
 }
 
 /** The cell a unit has already started stepping into, if any. */
@@ -143,12 +156,40 @@ export function canPlaceWall(config: GameConfig, state: MatchState, player: Play
   return { ok: true };
 }
 
+/** Checks putting one of your units on `at` before the match starts. */
+export function canPlaceUnit(
+  config: GameConfig,
+  state: MatchState,
+  player: PlayerIndex,
+  unitId: string,
+  at: Cell,
+): CommandResult {
+  if (state.phase !== "countdown") return { ok: false, reason: "not_placing" };
+  const unit = state.units.find((u) => u.id === unitId);
+  if (!unit) return { ok: false, reason: "unknown_unit" };
+  if (unit.owner !== player) return { ok: false, reason: "not_your_unit" };
+  if (!inBounds(size(config), at)) return { ok: false, reason: "out_of_bounds" };
+  if (!isHomeCell(config, at, player)) return { ok: false, reason: "not_your_home" };
+  if (state.units.some((u) => u !== unit && u.owner === player && sameCell(u, at))) {
+    return { ok: false, reason: "occupied" };
+  }
+  return { ok: true };
+}
+
 export function applyCommand(
   config: GameConfig,
   state: MatchState,
   player: PlayerIndex,
   command: Command,
 ): CommandResult {
+  if (command.type === "placeUnit") {
+    const check = canPlaceUnit(config, state, player, command.unitId, command.at);
+    if (!check.ok) return check;
+    const unit = state.units.find((u) => u.id === command.unitId)!;
+    unit.x = command.at.x;
+    unit.y = command.at.y;
+    return { ok: true };
+  }
   if (state.phase !== "playing") return { ok: false, reason: "not_playing" };
   switch (command.type) {
     case "move": {
