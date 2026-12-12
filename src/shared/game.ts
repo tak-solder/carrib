@@ -1,0 +1,283 @@
+import type { GameConfig } from "./config";
+import { cellKey, findPath, inBounds, isConnected, sameCell } from "./grid";
+import { nextRandom } from "./rng";
+import type {
+  Cell,
+  Command,
+  CommandResult,
+  MatchState,
+  PlayerIndex,
+  PlayerState,
+  Unit,
+} from "./types";
+
+const size = (config: GameConfig) => ({ width: config.boardWidth, height: config.boardHeight });
+
+/** Player 0 owns the left column, player 1 the right column. */
+export function homeColumn(config: GameConfig, player: PlayerIndex): number {
+  return player === 0 ? 0 : config.boardWidth - 1;
+}
+
+export function isHomeCell(config: GameConfig, cell: Cell, player: PlayerIndex): boolean {
+  return cell.x === homeColumn(config, player);
+}
+
+export function isAnyHomeCell(config: GameConfig, cell: Cell): boolean {
+  return isHomeCell(config, cell, 0) || isHomeCell(config, cell, 1);
+}
+
+export function boardCenter(config: GameConfig): Cell {
+  return { x: Math.floor(config.boardWidth / 2), y: Math.floor(config.boardHeight / 2) };
+}
+
+function startingUnits(config: GameConfig, player: PlayerIndex): Unit[] {
+  const x = homeColumn(config, player);
+  const firstY = Math.floor((config.boardHeight - config.unitsPerPlayer) / 2);
+  return Array.from({ length: config.unitsPerPlayer }, (_, i) => ({
+    id: `p${player}-u${i}`,
+    owner: player,
+    x,
+    y: firstY + i,
+    target: null,
+    path: [],
+    progressMs: 0,
+    carrying: null,
+  }));
+}
+
+function startingPlayer(config: GameConfig): PlayerState {
+  return { score: 0, wallStock: config.wall.initialStock, wallRegenProgressMs: 0 };
+}
+
+export function createMatch(config: GameConfig, seed: number): MatchState {
+  return {
+    phase: "countdown",
+    countdownRemainingMs: config.countdownMs,
+    elapsedMs: 0,
+    units: [...startingUnits(config, 0), ...startingUnits(config, 1)],
+    walls: [],
+    packages: [],
+    players: [startingPlayer(config), startingPlayer(config)],
+    nextPackageSpawnAtMs: 0,
+    winner: null,
+    rngState: seed | 0,
+    nextId: 0,
+  };
+}
+
+function wallKeys(state: MatchState): Set<string> {
+  return new Set(state.walls.map(cellKey));
+}
+
+function random(state: MatchState): number {
+  const { value, state: next } = nextRandom(state.rngState);
+  state.rngState = next;
+  return value;
+}
+
+/**
+ * Recomputes a unit's path toward its target. A unit that is already part-way
+ * into the next cell finishes that step first, unless a wall now stands there.
+ */
+function repath(config: GameConfig, state: MatchState, unit: Unit, blocked: Set<string>): void {
+  if (!unit.target) {
+    // Keep only a step already in progress.
+    unit.path = unit.progressMs > 0 && unit.path[0] ? [unit.path[0]] : [];
+    if (unit.path.length === 0) unit.progressMs = 0;
+    return;
+  }
+  let committed: Cell | null = unit.progressMs > 0 && unit.path[0] ? unit.path[0] : null;
+  if (committed && blocked.has(cellKey(committed))) {
+    committed = null;
+    unit.progressMs = 0;
+  }
+  const from = committed ?? { x: unit.x, y: unit.y };
+  const rest = findPath(size(config), blocked, from, unit.target);
+  if (rest === null) {
+    unit.target = null;
+    unit.path = committed ? [committed] : [];
+  } else {
+    unit.path = committed ? [committed, ...rest] : rest;
+  }
+  if (unit.path.length === 0) unit.progressMs = 0;
+}
+
+function repathAll(config: GameConfig, state: MatchState): void {
+  const blocked = wallKeys(state);
+  for (const unit of state.units) repath(config, state, unit, blocked);
+}
+
+export function canPlaceWall(
+  config: GameConfig,
+  state: MatchState,
+  player: PlayerIndex,
+  at: Cell,
+): CommandResult {
+  if (state.phase !== "playing") return { ok: false, reason: "not_playing" };
+  if (!inBounds(size(config), at)) return { ok: false, reason: "out_of_bounds" };
+  if (state.players[player].wallStock < 1) return { ok: false, reason: "no_stock" };
+  if (isAnyHomeCell(config, at)) return { ok: false, reason: "home_zone" };
+  if (state.walls.some((w) => sameCell(w, at))) return { ok: false, reason: "blocked" };
+  if (state.packages.some((p) => sameCell(p, at)) || state.units.some((u) => sameCell(u, at))) {
+    return { ok: false, reason: "occupied" };
+  }
+  const blocked = wallKeys(state);
+  blocked.add(cellKey(at));
+  if (!isConnected(size(config), blocked)) return { ok: false, reason: "would_split_board" };
+  return { ok: true };
+}
+
+export function applyCommand(
+  config: GameConfig,
+  state: MatchState,
+  player: PlayerIndex,
+  command: Command,
+): CommandResult {
+  if (state.phase !== "playing") return { ok: false, reason: "not_playing" };
+  switch (command.type) {
+    case "move": {
+      const unit = state.units.find((u) => u.id === command.unitId);
+      if (!unit) return { ok: false, reason: "unknown_unit" };
+      if (unit.owner !== player) return { ok: false, reason: "not_your_unit" };
+      if (!inBounds(size(config), command.to)) return { ok: false, reason: "out_of_bounds" };
+      if (state.walls.some((w) => sameCell(w, command.to))) return { ok: false, reason: "blocked" };
+      unit.target = { x: command.to.x, y: command.to.y };
+      repath(config, state, unit, wallKeys(state));
+      return { ok: true };
+    }
+    case "placeWall": {
+      const check = canPlaceWall(config, state, player, command.at);
+      if (!check.ok) return check;
+      state.players[player].wallStock -= 1;
+      state.walls.push({
+        x: command.at.x,
+        y: command.at.y,
+        owner: player,
+        expiresAtMs:
+          config.wall.lifetimeMs === null ? null : state.elapsedMs + config.wall.lifetimeMs,
+      });
+      repathAll(config, state);
+      return { ok: true };
+    }
+  }
+}
+
+/** Called whenever a unit arrives on a cell. */
+function onEnterCell(config: GameConfig, state: MatchState, unit: Unit): void {
+  if (unit.carrying === null) {
+    const index = state.packages.findIndex((p) => sameCell(p, unit));
+    if (index >= 0) {
+      unit.carrying = state.packages[index]!.points;
+      state.packages.splice(index, 1);
+    }
+  } else if (isHomeCell(config, unit, unit.owner)) {
+    state.players[unit.owner].score += unit.carrying;
+    unit.carrying = null;
+  }
+}
+
+function moveUnits(config: GameConfig, state: MatchState, dtMs: number): void {
+  const blocked = wallKeys(state);
+  for (const unit of state.units) {
+    if (unit.path.length === 0) continue;
+    unit.progressMs += dtMs;
+    while (unit.path.length > 0 && unit.progressMs >= config.moveMsPerCell) {
+      const next = unit.path.shift()!;
+      unit.x = next.x;
+      unit.y = next.y;
+      unit.progressMs -= config.moveMsPerCell;
+      onEnterCell(config, state, unit);
+      if (unit.target && sameCell(unit.target, unit)) unit.target = null;
+      // Plan the next step from the cell we just reached, carrying over leftover time.
+      const leftover = unit.progressMs;
+      unit.progressMs = 0;
+      repath(config, state, unit, blocked);
+      if (unit.path.length > 0) unit.progressMs = leftover;
+    }
+    if (unit.path.length === 0) unit.progressMs = 0;
+  }
+}
+
+function regenWalls(config: GameConfig, state: MatchState, dtMs: number): void {
+  const multipliers = config.wall.homeRegenMultiplier;
+  ([0, 1] as const).forEach((player) => {
+    const ps = state.players[player];
+    if (ps.wallStock >= config.wall.maxStock) {
+      ps.wallRegenProgressMs = 0;
+      return;
+    }
+    const atHome = state.units.filter(
+      (u) => u.owner === player && u.progressMs === 0 && isHomeCell(config, u, player),
+    ).length;
+    const multiplier = multipliers[Math.min(atHome, multipliers.length - 1)] ?? 1;
+    ps.wallRegenProgressMs += dtMs * multiplier;
+    while (ps.wallRegenProgressMs >= config.wall.regenMs && ps.wallStock < config.wall.maxStock) {
+      ps.wallRegenProgressMs -= config.wall.regenMs;
+      ps.wallStock += 1;
+    }
+    if (ps.wallStock >= config.wall.maxStock) ps.wallRegenProgressMs = 0;
+  });
+}
+
+function expireWalls(config: GameConfig, state: MatchState): void {
+  const before = state.walls.length;
+  state.walls = state.walls.filter((w) => w.expiresAtMs === null || w.expiresAtMs > state.elapsedMs);
+  if (state.walls.length !== before) repathAll(config, state);
+}
+
+function spawnPackages(config: GameConfig, state: MatchState): void {
+  while (state.elapsedMs >= state.nextPackageSpawnAtMs) {
+    state.nextPackageSpawnAtMs += config.package.spawnIntervalMs;
+    if (state.packages.length >= config.package.maxOnBoard) continue;
+    const center = boardCenter(config);
+    const r = config.package.spawnRadius;
+    const candidates: Cell[] = [];
+    for (let y = center.y - r; y <= center.y + r; y++) {
+      for (let x = center.x - r; x <= center.x + r; x++) {
+        const cell = { x, y };
+        if (!inBounds(size(config), cell) || isAnyHomeCell(config, cell)) continue;
+        const taken =
+          state.walls.some((w) => sameCell(w, cell)) ||
+          state.packages.some((p) => sameCell(p, cell)) ||
+          state.units.some((u) => sameCell(u, cell));
+        if (!taken) candidates.push(cell);
+      }
+    }
+    if (candidates.length === 0) continue;
+    const cell = candidates[Math.floor(random(state) * candidates.length)]!;
+    state.packages.push({ ...cell, id: `pkg${state.nextId++}`, points: config.package.points });
+  }
+}
+
+function finish(state: MatchState): void {
+  state.phase = "finished";
+  const [a, b] = state.players;
+  state.winner = a.score === b.score ? "draw" : a.score > b.score ? 0 : 1;
+  for (const unit of state.units) {
+    unit.target = null;
+    unit.path = [];
+    unit.progressMs = 0;
+  }
+}
+
+/** Advances the simulation by `dtMs` milliseconds. Mutates `state`. */
+export function step(config: GameConfig, state: MatchState, dtMs: number): void {
+  if (state.phase === "finished" || dtMs <= 0) return;
+  if (state.phase === "countdown") {
+    state.countdownRemainingMs -= dtMs;
+    if (state.countdownRemainingMs > 0) return;
+    dtMs = -state.countdownRemainingMs;
+    state.countdownRemainingMs = 0;
+    state.phase = "playing";
+    spawnPackages(config, state);
+    if (dtMs <= 0) return;
+  }
+  const remaining = config.matchDurationMs - state.elapsedMs;
+  const dt = Math.min(dtMs, remaining);
+  state.elapsedMs += dt;
+  moveUnits(config, state, dt);
+  regenWalls(config, state, dt);
+  expireWalls(config, state);
+  spawnPackages(config, state);
+  if (state.elapsedMs >= config.matchDurationMs) finish(state);
+}

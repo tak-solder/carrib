@@ -1,0 +1,78 @@
+export type PlayerIndex = 0 | 1;
+
+export interface Cell {
+  x: number;
+  y: number;
+}
+
+export interface Unit {
+  id: string;
+  owner: PlayerIndex;
+  /** The cell the unit currently stands on (or is leaving). */
+  x: number;
+  y: number;
+  /** Where the player told the unit to go. */
+  target: Cell | null;
+  /** Remaining cells to walk through, next cell first. */
+  path: Cell[];
+  /** Time spent moving toward `path[0]`. */
+  progressMs: number;
+  /** Points of the package being carried, or `null`. */
+  carrying: number | null;
+}
+
+export interface Wall extends Cell {
+  owner: PlayerIndex;
+  /** Match time at which the wall disappears, or `null` if it stays. */
+  expiresAtMs: number | null;
+}
+
+export interface Package extends Cell {
+  id: string;
+  points: number;
+}
+
+export interface PlayerState {
+  score: number;
+  wallStock: number;
+  /** Progress toward the next wall, in base-rate milliseconds. */
+  wallRegenProgressMs: number;
+}
+
+export type MatchPhase = "countdown" | "playing" | "finished";
+
+export interface MatchState {
+  phase: MatchPhase;
+  countdownRemainingMs: number;
+  /** Time elapsed since the match started (excluding the countdown). */
+  elapsedMs: number;
+  units: Unit[];
+  walls: Wall[];
+  packages: Package[];
+  players: [PlayerState, PlayerState];
+  nextPackageSpawnAtMs: number;
+  winner: PlayerIndex | "draw" | null;
+  rngState: number;
+  nextId: number;
+}
+
+/**
+ * Everything a player can do. Human input and future AI opponents both produce
+ * these commands, so the simulation does not care who is playing.
+ */
+export type Command =
+  | { type: "move"; unitId: string; to: Cell }
+  | { type: "placeWall"; at: Cell };
+
+export type CommandRejection =
+  | "not_playing"
+  | "unknown_unit"
+  | "not_your_unit"
+  | "out_of_bounds"
+  | "blocked"
+  | "occupied"
+  | "home_zone"
+  | "no_stock"
+  | "would_split_board";
+
+export type CommandResult = { ok: true } | { ok: false; reason: CommandRejection };

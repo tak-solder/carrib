@@ -1,0 +1,60 @@
+/**
+ * Tunable game rules. Everything that is still being balanced lives here so it
+ * can be changed in one place.
+ */
+export interface GameConfig {
+  boardWidth: number;
+  boardHeight: number;
+  unitsPerPlayer: number;
+  /** Length of a match once it starts, in milliseconds. */
+  matchDurationMs: number;
+  /** Countdown shown before the match starts. */
+  countdownMs: number;
+  /** Server simulation step. */
+  tickMs: number;
+  /** Time a unit needs to move one cell. */
+  moveMsPerCell: number;
+  package: {
+    spawnIntervalMs: number;
+    maxOnBoard: number;
+    /** Packages spawn within this Chebyshev distance of the board center. */
+    spawnRadius: number;
+    points: number;
+  };
+  wall: {
+    initialStock: number;
+    maxStock: number;
+    /** Time to regain one wall at the base rate. */
+    regenMs: number;
+    /**
+     * Regen speed multiplier indexed by how many of the player's units are
+     * standing in their home zone (0, 1, 2, 3+).
+     */
+    homeRegenMultiplier: readonly number[];
+    /** How long a placed wall stays. `null` keeps walls until the match ends. */
+    lifetimeMs: number | null;
+  };
+}
+
+export const DEFAULT_CONFIG: GameConfig = {
+  boardWidth: 11,
+  boardHeight: 11,
+  unitsPerPlayer: 3,
+  matchDurationMs: 180_000,
+  countdownMs: 3_000,
+  tickMs: 100,
+  moveMsPerCell: 500,
+  package: {
+    spawnIntervalMs: 4_000,
+    maxOnBoard: 4,
+    spawnRadius: 2,
+    points: 1,
+  },
+  wall: {
+    initialStock: 1,
+    maxStock: 5,
+    regenMs: 10_000,
+    homeRegenMultiplier: [1, 1.5, 2, 3],
+    lifetimeMs: null,
+  },
+};
