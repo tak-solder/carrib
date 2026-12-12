@@ -55,11 +55,13 @@ Every pull request runs lint, format check, type check, tests and a build in Git
 
 ## Deploying
 
-Every push to `main` runs the CI checks and then, if they pass, the `deploy` job in `.github/workflows/ci.yml`:
+Deploys live in their own workflow, `.github/workflows/deploy.yml`. When the CI workflow passes for a push to `main`, it starts and:
 
-1. builds the client and runs `cf build`,
+1. runs `cf build` on the commit CI checked,
 2. applies D1 migrations from `migrations/` (skipped while that folder has no `.sql` files),
 3. runs `cf deploy --prebuilt`.
+
+If CI fails, nothing is deployed. If `main` has moved on by the time a deploy starts, that older commit is skipped so production never goes back.
 
 Pull requests never deploy and never see the Cloudflare secrets, including pull requests from forks. Until the secrets below exist, the deploy job only prints a warning and skips.
 
