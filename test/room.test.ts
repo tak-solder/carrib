@@ -1,0 +1,47 @@
+import { describe, expect, it } from "vitest";
+import { RateLimiter } from "../src/worker/rate-limit";
+import { addAiRematchVotes, claimHumanSeat, releaseDisconnected, seatsReady, type Seats } from "../src/worker/seats";
+
+describe("seats", () => {
+  it("gives a returning player the same seat and refuses a third person", () => {
+    const seats: Seats = [null, null];
+    expect(claimHumanSeat(seats, "alice")).toBe(0);
+    expect(claimHumanSeat(seats, "bob")).toBe(1);
+    expect(claimHumanSeat(seats, "alice")).toBe(0);
+    expect(claimHumanSeat(seats, "carol")).toBeNull();
+  });
+
+  it("treats an AI seat as always ready", () => {
+    const seats: Seats = [null, { kind: "ai", bot: "simple", difficulty: "normal" }];
+    expect(seatsReady(seats, () => true)).toBe(false);
+    claimHumanSeat(seats, "alice");
+    expect(seatsReady(seats, (slot) => slot === 0)).toBe(true);
+    expect(seatsReady(seats, () => false)).toBe(false);
+  });
+
+  it("frees the seat and vote of a person who left, but never an AI seat", () => {
+    const seats: Seats = [
+      { kind: "human", playerId: "alice" },
+      { kind: "ai", bot: "simple", difficulty: "hard" },
+    ];
+    const votes: [boolean, boolean] = [true, false];
+    addAiRematchVotes(seats, votes);
+    expect(votes).toEqual([true, true]);
+    expect(releaseDisconnected(seats, votes, () => false)).toBe(true);
+    expect(seats).toEqual([null, { kind: "ai", bot: "simple", difficulty: "hard" }]);
+    expect(votes).toEqual([false, true]);
+    // A newcomer can now take the free seat.
+    expect(claimHumanSeat(seats, "bob")).toBe(0);
+  });
+});
+
+describe("RateLimiter", () => {
+  it("allows a burst, then refills over time, and reports the first drop once", () => {
+    const limiter = new RateLimiter(3, 2, 0);
+    expect([limiter.take(0), limiter.take(0), limiter.take(0)]).toEqual(["ok", "ok", "ok"]);
+    expect(limiter.take(0)).toBe("first_drop");
+    expect(limiter.take(100)).toBe("drop");
+    expect(limiter.take(500)).toBe("ok"); // 0.5 s at 2/s refills one token
+    expect(limiter.take(500)).toBe("first_drop");
+  });
+});

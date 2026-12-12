@@ -1,6 +1,6 @@
 import type { GameConfig } from "../shared/config";
 import { homeColumn } from "../shared/game";
-import type { Cell, MatchState, PlayerIndex, Unit } from "../shared/types";
+import type { Cell, PlayerIndex, PublicMatchState, Unit } from "../shared/types";
 
 export const CELL_SIZE = 48;
 
@@ -18,7 +18,7 @@ const COLORS = {
 
 export interface RenderView {
   config: GameConfig;
-  match: MatchState;
+  match: PublicMatchState;
   you: PlayerIndex;
   selectedUnitId: string | null;
   hover: Cell | null;

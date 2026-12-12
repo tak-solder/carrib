@@ -1,5 +1,5 @@
 import type { GameConfig } from "./config";
-import type { Command, CommandRejection, MatchState, PlayerIndex } from "./types";
+import type { Command, CommandRejection, PlayerIndex, PublicMatchState } from "./types";
 
 /** Messages a browser sends to its match room. */
 export type ClientMessage =
@@ -15,9 +15,19 @@ export type ServerMessage =
       connected: [boolean, boolean];
       rematchVotes: [boolean, boolean];
       /** `null` while waiting for the second player. */
-      match: MatchState | null;
+      match: PublicMatchState | null;
     }
-  | { type: "rejected"; reason: CommandRejection | "bad_message" };
+  | { type: "rejected"; reason: CommandRejection | "bad_message" | "rate_limited" };
+
+/** Messages longer than this are rejected before parsing. */
+export const MAX_CLIENT_MESSAGE_LENGTH = 512;
+
+/**
+ * Keep-alive. The room answers this exact text with `HEARTBEAT_PONG` without
+ * waking up, so it costs nothing on Durable Objects.
+ */
+export const HEARTBEAT_PING = "ping";
+export const HEARTBEAT_PONG = "pong";
 
 export const ROOM_CODE_PATTERN = /^[A-Z0-9]{4,8}$/;
 export const PLAYER_ID_PATTERN = /^[A-Za-z0-9_-]{8,64}$/;
@@ -30,6 +40,7 @@ function isCell(value: unknown): value is { x: number; y: number } {
 
 /** Validates untrusted input from a socket. Returns `null` if malformed. */
 export function parseClientMessage(raw: string): ClientMessage | null {
+  if (raw.length > MAX_CLIENT_MESSAGE_LENGTH) return null;
   let data: unknown;
   try {
     data = JSON.parse(raw);
@@ -41,7 +52,7 @@ export function parseClientMessage(raw: string): ClientMessage | null {
   if (msg.type === "rematch") return { type: "rematch" };
   if (msg.type !== "command" || typeof msg.command !== "object" || msg.command === null) return null;
   const cmd = msg.command as Record<string, unknown>;
-  if (cmd.type === "move" && typeof cmd.unitId === "string" && isCell(cmd.to)) {
+  if (cmd.type === "move" && typeof cmd.unitId === "string" && cmd.unitId.length <= 32 && isCell(cmd.to)) {
     return { type: "command", command: { type: "move", unitId: cmd.unitId, to: { x: cmd.to.x, y: cmd.to.y } } };
   }
   if (cmd.type === "placeWall" && isCell(cmd.at)) {
