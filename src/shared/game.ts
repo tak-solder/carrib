@@ -91,7 +91,7 @@ export function committedStep(unit: Unit): Cell | null {
   return unit.progressMs > 0 && unit.path[0] ? unit.path[0] : null;
 }
 
-function wallKeys(state: MatchState): Set<string> {
+function wallKeys(state: PublicMatchState): Set<string> {
   return new Set(state.walls.map(cellKey));
 }
 
@@ -139,7 +139,7 @@ function repathAll(config: GameConfig, state: MatchState): void {
 
 export function canPlaceWall(
   config: GameConfig,
-  state: MatchState,
+  state: PublicMatchState,
   player: PlayerIndex,
   at: Cell,
 ): CommandResult {

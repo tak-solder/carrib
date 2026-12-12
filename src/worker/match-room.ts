@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { ControllerDriver, type Controller, type Observation } from "../shared/ai";
-import { simpleBot } from "../shared/bots/simple";
+import { createSimpleBot } from "../shared/bots/simple";
 import { DEFAULT_CONFIG, type GameConfig } from "../shared/config";
 import { applyCommand, createMatch, step, toPublicState } from "../shared/game";
 import {
@@ -52,8 +52,9 @@ const EMPTY_ROOM_GRACE_MS = 30_000;
 const RATE_CAPACITY = 20;
 const RATE_PER_SECOND = 10;
 
-const CONTROLLERS: Record<Extract<Seat, { kind: "ai" }>["bot"], Controller> = {
-  simple: simpleBot,
+/** Each match gets a new controller, so a bot's memory never carries over. */
+const CONTROLLERS: Record<Extract<Seat, { kind: "ai" }>["bot"], () => Controller> = {
+  simple: createSimpleBot,
 };
 
 /**
@@ -286,7 +287,7 @@ export class MatchRoom extends DurableObject<unknown> {
       if (seat?.kind === "ai") {
         this.drivers.set(
           slot,
-          new ControllerDriver(CONTROLLERS[seat.bot], this.config.aiDecisionIntervalMs[seat.difficulty]),
+          new ControllerDriver(CONTROLLERS[seat.bot](), this.config.aiDecisionIntervalMs[seat.difficulty]),
         );
       }
     }

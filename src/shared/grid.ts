@@ -84,3 +84,33 @@ export function isConnected(size: GridSize, blocked: ReadonlySet<string>): boole
   }
   return seen.size === open;
 }
+
+/**
+ * Cells on the straight line from `from` to `to`, both included, as a
+ * 4-connected chain: each cell shares a side with the one before it, so the
+ * line has no diagonal gaps. At each step it moves along the axis that keeps
+ * it closest to the true line; on a tie it moves along the longer axis.
+ */
+export function gridLine(from: Cell, to: Cell): Cell[] {
+  const nx = Math.abs(to.x - from.x);
+  const ny = Math.abs(to.y - from.y);
+  const sx = Math.sign(to.x - from.x);
+  const sy = Math.sign(to.y - from.y);
+  const cells: Cell[] = [{ x: from.x, y: from.y }];
+  let { x, y } = from;
+  for (let ix = 0, iy = 0; ix < nx || iy < ny; ) {
+    // Compare (ix + 0.5) / nx with (iy + 0.5) / ny without dividing.
+    const xNext = (1 + 2 * ix) * ny;
+    const yNext = (1 + 2 * iy) * nx;
+    const stepX = iy >= ny || (ix < nx && (xNext < yNext || (xNext === yNext && nx >= ny)));
+    if (stepX) {
+      x += sx;
+      ix++;
+    } else {
+      y += sy;
+      iy++;
+    }
+    cells.push({ x, y });
+  }
+  return cells;
+}
