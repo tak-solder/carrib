@@ -1,3 +1,5 @@
+export type Difficulty = "easy" | "normal" | "hard";
+
 /**
  * Tunable game rules. Everything that is still being balanced lives here so it
  * can be changed in one place.
@@ -34,6 +36,8 @@ export interface GameConfig {
     /** How long a placed wall stays. `null` keeps walls until the match ends. */
     lifetimeMs: number | null;
   };
+  /** How often an AI opponent is asked for a decision, by difficulty. */
+  aiDecisionIntervalMs: Record<Difficulty, number>;
 }
 
 export const DEFAULT_CONFIG: GameConfig = {
@@ -57,4 +61,5 @@ export const DEFAULT_CONFIG: GameConfig = {
     homeRegenMultiplier: [1, 1.5, 2, 3],
     lifetimeMs: null,
   },
+  aiDecisionIntervalMs: { easy: 2_000, normal: 1_000, hard: 500 },
 };

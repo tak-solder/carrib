@@ -19,6 +19,11 @@ export interface Unit {
   progressMs: number;
   /** Points of the package being carried, or `null`. */
   carrying: number | null;
+  /**
+   * Match time at which the unit stopped because a wall was placed on its
+   * target, or `null`. The owner's client shows a notice when this changes.
+   */
+  targetBlockedAtMs: number | null;
 }
 
 export interface Wall extends Cell {
@@ -55,6 +60,12 @@ export interface MatchState {
   rngState: number;
   nextId: number;
 }
+
+/**
+ * What players and AI opponents get to see. The random number generator state
+ * is left out so nobody can predict where packages will appear.
+ */
+export type PublicMatchState = Omit<MatchState, "rngState" | "nextId">;
 
 /**
  * Everything a player can do. Human input and future AI opponents both produce

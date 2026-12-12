@@ -1,11 +1,17 @@
 import type { GameConfig } from "../shared/config";
-import { ROOM_CODE_PATTERN, type ClientMessage, type ServerMessage } from "../shared/protocol";
-import type { Cell, Command, CommandRejection, MatchState, PlayerIndex } from "../shared/types";
+import {
+  HEARTBEAT_PING,
+  HEARTBEAT_PONG,
+  ROOM_CODE_PATTERN,
+  type ClientMessage,
+  type ServerMessage,
+} from "../shared/protocol";
+import type { Cell, Command, CommandRejection, PlayerIndex, PublicMatchState } from "../shared/types";
 import { CELL_SIZE, render } from "./render";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
-const REJECTION_TEXT: Record<CommandRejection | "bad_message", string> = {
+const REJECTION_TEXT: Record<CommandRejection | "bad_message" | "rate_limited", string> = {
   not_playing: "試合中ではありません",
   unknown_unit: "その小隊はいません",
   not_your_unit: "相手の小隊は動かせません",
@@ -16,7 +22,17 @@ const REJECTION_TEXT: Record<CommandRejection | "bad_message", string> = {
   no_stock: "壁のストックがありません",
   would_split_board: "盤を分断する置き方はできません",
   bad_message: "不正な操作です",
+  rate_limited: "操作が速すぎます。少し待ってください",
 };
+
+const ROOM_FULL_TEXT = "この部屋は満員です";
+const PING_INTERVAL_MS = 15_000;
+/** With no message from the room for this long, reconnect. */
+const SILENCE_TIMEOUT_MS = 40_000;
+/** Close codes after which reconnecting would not help. */
+const NO_RETRY_CODES = new Set([4000, 4001]);
+
+const PLAYER_ID_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
 
 function randomId(length: number, alphabet: string): string {
   const bytes = crypto.getRandomValues(new Uint8Array(length));
@@ -30,7 +46,7 @@ function goToRoom(code: string): void {
 }
 
 if (roomFromUrl && ROOM_CODE_PATTERN.test(roomFromUrl)) {
-  startGame(roomFromUrl);
+  void resolvePlayerId(roomFromUrl).then((playerId) => startGame(roomFromUrl, playerId));
 } else {
   showLobby();
 }
@@ -48,27 +64,53 @@ function showLobby(): void {
   });
 }
 
+/**
+ * One id per tab, so two tabs in the same browser are two different players
+ * and a reload keeps your seat. Browsers copy sessionStorage when a tab is
+ * duplicated, so ask other open tabs whether they already use the stored id
+ * and pick a new one if so.
+ */
+async function resolvePlayerId(room: string): Promise<string> {
+  const storageKey = `carrib:player:${room}`;
+  let playerId = sessionStorage.getItem(storageKey);
+  const channel = new BroadcastChannel(`carrib:tabs:${room}`);
+  if (playerId) {
+    const asked = playerId;
+    const taken = await new Promise<boolean>((resolve) => {
+      const timer = setTimeout(() => resolve(false), 200);
+      channel.onmessage = (event: MessageEvent<{ type: string; id: string }>) => {
+        if (event.data.type === "taken" && event.data.id === asked) {
+          clearTimeout(timer);
+          resolve(true);
+        }
+      };
+      channel.postMessage({ type: "probe", id: asked });
+    });
+    if (taken) playerId = null;
+  }
+  if (!playerId) {
+    playerId = randomId(24, PLAYER_ID_ALPHABET);
+    sessionStorage.setItem(storageKey, playerId);
+  }
+  const mine = playerId;
+  channel.onmessage = (event: MessageEvent<{ type: string; id: string }>) => {
+    if (event.data.type === "probe" && event.data.id === mine) channel.postMessage({ type: "taken", id: mine });
+  };
+  return mine;
+}
+
 function formatClock(ms: number): string {
   const total = Math.max(0, Math.ceil(ms / 1000));
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
 }
 
-function startGame(room: string): void {
+function startGame(room: string, playerId: string): void {
   $("game").hidden = false;
   const info = $("room-info");
   info.append("部屋 ");
   const code = document.createElement("code");
   code.textContent = room;
   info.append(code, " ・ 相手にこのページのURLを送ってください");
-
-  // One id per tab, so two tabs in the same browser are two different players
-  // and a reload keeps your seat.
-  const storageKey = `carrib:player:${room}`;
-  let playerId = sessionStorage.getItem(storageKey);
-  if (!playerId) {
-    playerId = randomId(24, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789");
-    sessionStorage.setItem(storageKey, playerId);
-  }
 
   const canvas = $<HTMLCanvasElement>("board");
   const ctx = canvas.getContext("2d")!;
@@ -77,7 +119,7 @@ function startGame(room: string): void {
 
   let config: GameConfig | null = null;
   let you: PlayerIndex | null = null;
-  let match: MatchState | null = null;
+  let match: PublicMatchState | null = null;
   let connected: [boolean, boolean] = [false, false];
   let rematchVotes: [boolean, boolean] = [false, false];
   let snapshotAt = performance.now();
@@ -85,45 +127,106 @@ function startGame(room: string): void {
   let wallMode = false;
   let hover: Cell | null = null;
   let notice: { text: string; until: number } | null = null;
+  /** Fatal message shown instead of the normal status. */
+  let stopped: string | null = null;
+  /** Last `targetBlockedAtMs` seen per unit, to notice new stops. */
+  const seenBlocks = new Map<string, number | null>();
+
+  const showNotice = (text: string) => {
+    notice = { text, until: performance.now() + 2000 };
+  };
 
   const protocol = location.protocol === "https:" ? "wss:" : "ws:";
-  const socket = new WebSocket(
-    `${protocol}//${location.host}/api/rooms/${room}/ws?player=${encodeURIComponent(playerId)}`,
-  );
+  const query = new URLSearchParams({ player: playerId });
+  // Testing hook: `?room=CODE&opponent=bot` asks for an AI opponent in an empty room.
+  if (new URLSearchParams(location.search).get("opponent") === "bot") query.set("opponent", "bot");
+  const socketUrl = `${protocol}//${location.host}/api/rooms/${room}/ws?${query}`;
+
+  let socket: WebSocket;
+  let lastMessageAt = performance.now();
+  let retryDelayMs = 1_000;
 
   const send = (message: ClientMessage) => {
     if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
   };
   const sendCommand = (command: Command) => send({ type: "command", command });
 
-  socket.addEventListener("message", (event) => {
-    const message = JSON.parse(String(event.data)) as ServerMessage;
-    switch (message.type) {
-      case "welcome":
-        config = message.config;
-        you = message.you;
-        canvas.width = config.boardWidth * CELL_SIZE;
-        canvas.height = config.boardHeight * CELL_SIZE;
-        document.querySelector(`#hud .p${you}`)?.classList.add("you");
-        break;
-      case "room_full":
-        status.textContent = "この部屋は満員です";
-        break;
-      case "state":
-        match = message.match;
-        connected = message.connected;
-        rematchVotes = message.rematchVotes;
-        snapshotAt = performance.now();
-        break;
-      case "rejected":
-        notice = { text: REJECTION_TEXT[message.reason], until: performance.now() + 2000 };
-        break;
+  const onState = (next: PublicMatchState | null) => {
+    if (next && you !== null) {
+      for (const unit of next.units) {
+        if (unit.owner !== you) continue;
+        const before = seenBlocks.get(unit.id);
+        if (before !== undefined && unit.targetBlockedAtMs !== null && unit.targetBlockedAtMs !== before) {
+          showNotice("目的地に壁が置かれたので止まりました");
+        }
+        seenBlocks.set(unit.id, unit.targetBlockedAtMs);
+      }
+    } else {
+      seenBlocks.clear();
     }
-  });
-  socket.addEventListener("close", () => {
-    if (status.textContent !== "この部屋は満員です") status.textContent = "接続が切れました。再読み込みしてください";
-    match = null;
-  });
+    match = next;
+  };
+
+  const connect = () => {
+    const ws = new WebSocket(socketUrl);
+    socket = ws;
+    lastMessageAt = performance.now();
+    ws.addEventListener("open", () => {
+      retryDelayMs = 1_000;
+    });
+    ws.addEventListener("message", (event) => {
+      if (ws !== socket) return;
+      lastMessageAt = performance.now();
+      if (event.data === HEARTBEAT_PONG) return;
+      const message = JSON.parse(String(event.data)) as ServerMessage;
+      switch (message.type) {
+        case "welcome":
+          config = message.config;
+          you = message.you;
+          canvas.width = config.boardWidth * CELL_SIZE;
+          canvas.height = config.boardHeight * CELL_SIZE;
+          document.querySelectorAll("#hud .player").forEach((el) => el.classList.remove("you"));
+          document.querySelector(`#hud .p${you}`)?.classList.add("you");
+          break;
+        case "room_full":
+          stopped = ROOM_FULL_TEXT;
+          break;
+        case "state":
+          onState(message.match);
+          connected = message.connected;
+          rematchVotes = message.rematchVotes;
+          snapshotAt = performance.now();
+          break;
+        case "rejected":
+          showNotice(REJECTION_TEXT[message.reason]);
+          break;
+      }
+    });
+    ws.addEventListener("close", (event) => {
+      // Ignore a socket we already gave up on and replaced.
+      if (ws !== socket || stopped) return;
+      if (NO_RETRY_CODES.has(event.code)) {
+        stopped = event.code === 4001 ? "別のタブでこの席に入り直しました" : ROOM_FULL_TEXT;
+        return;
+      }
+      // Keep the last picture on screen and try again with a growing delay.
+      setTimeout(connect, retryDelayMs);
+      retryDelayMs = Math.min(retryDelayMs * 2, 10_000);
+    });
+  };
+  connect();
+
+  setInterval(() => {
+    if (socket.readyState !== WebSocket.OPEN) return;
+    if (performance.now() - lastMessageAt > SILENCE_TIMEOUT_MS) {
+      // The connection looks dead (sleep, network change). Start over now
+      // instead of waiting for the browser to notice.
+      socket.close();
+      connect();
+      return;
+    }
+    socket.send(HEARTBEAT_PING);
+  }, PING_INTERVAL_MS);
 
   const ownUnits = () => (match && you !== null ? match.units.filter((u) => u.owner === you) : []);
 
@@ -213,8 +316,12 @@ function startGame(room: string): void {
       canvas.classList.toggle("wall-mode", wallMode);
     }
     rematch.hidden = match?.phase !== "finished" || (you !== null && rematchVotes[you]);
-    if (status.textContent !== "この部屋は満員です" && socket.readyState === WebSocket.OPEN) {
+    if (stopped) {
+      status.textContent = stopped;
+    } else if (socket.readyState === WebSocket.OPEN) {
       status.textContent = statusText(now);
+    } else {
+      status.textContent = "接続が切れました。つなぎ直しています…";
     }
     requestAnimationFrame(frame);
   };

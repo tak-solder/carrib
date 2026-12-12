@@ -1,7 +1,16 @@
 import type { GameConfig } from "./config";
 import { cellKey, findPath, inBounds, isConnected, sameCell } from "./grid";
 import { nextRandom } from "./rng";
-import type { Cell, Command, CommandResult, MatchState, PlayerIndex, PlayerState, Unit } from "./types";
+import type {
+  Cell,
+  Command,
+  CommandResult,
+  MatchState,
+  PlayerIndex,
+  PlayerState,
+  PublicMatchState,
+  Unit,
+} from "./types";
 
 const size = (config: GameConfig) => ({ width: config.boardWidth, height: config.boardHeight });
 
@@ -34,6 +43,7 @@ function startingUnits(config: GameConfig, player: PlayerIndex): Unit[] {
     path: [],
     progressMs: 0,
     carrying: null,
+    targetBlockedAtMs: null,
   }));
 }
 
@@ -57,6 +67,17 @@ export function createMatch(config: GameConfig, seed: number): MatchState {
   };
 }
 
+/** The part of the state that is safe to send to players and AI opponents. */
+export function toPublicState(state: MatchState): PublicMatchState {
+  const { rngState: _rng, nextId: _id, ...rest } = state;
+  return rest;
+}
+
+/** The cell a unit has already started stepping into, if any. */
+export function committedStep(unit: Unit): Cell | null {
+  return unit.progressMs > 0 && unit.path[0] ? unit.path[0] : null;
+}
+
 function wallKeys(state: MatchState): Set<string> {
   return new Set(state.walls.map(cellKey));
 }
@@ -78,7 +99,8 @@ function repath(config: GameConfig, state: MatchState, unit: Unit, blocked: Set<
     if (unit.path.length === 0) unit.progressMs = 0;
     return;
   }
-  let committed: Cell | null = unit.progressMs > 0 && unit.path[0] ? unit.path[0] : null;
+  let committed = committedStep(unit);
+  // Walls cannot be placed on a committed step, but stay safe if one appears.
   if (committed && blocked.has(cellKey(committed))) {
     committed = null;
     unit.progressMs = 0;
@@ -86,6 +108,9 @@ function repath(config: GameConfig, state: MatchState, unit: Unit, blocked: Set<
   const from = committed ?? { x: unit.x, y: unit.y };
   const rest = findPath(size(config), blocked, from, unit.target);
   if (rest === null) {
+    // The board is always connected, so this only happens when a wall now
+    // stands on the target itself. Stop and let the owner know.
+    if (blocked.has(cellKey(unit.target))) unit.targetBlockedAtMs = state.elapsedMs;
     unit.target = null;
     unit.path = committed ? [committed] : [];
   } else {
@@ -105,9 +130,13 @@ export function canPlaceWall(config: GameConfig, state: MatchState, player: Play
   if (state.players[player].wallStock < 1) return { ok: false, reason: "no_stock" };
   if (isAnyHomeCell(config, at)) return { ok: false, reason: "home_zone" };
   if (state.walls.some((w) => sameCell(w, at))) return { ok: false, reason: "blocked" };
-  if (state.packages.some((p) => sameCell(p, at)) || state.units.some((u) => sameCell(u, at))) {
-    return { ok: false, reason: "occupied" };
-  }
+  const occupied =
+    state.packages.some((p) => sameCell(p, at)) ||
+    state.units.some((u) => {
+      const stepping = committedStep(u);
+      return sameCell(u, at) || (stepping !== null && sameCell(stepping, at));
+    });
+  if (occupied) return { ok: false, reason: "occupied" };
   const blocked = wallKeys(state);
   blocked.add(cellKey(at));
   if (!isConnected(size(config), blocked)) return { ok: false, reason: "would_split_board" };
@@ -129,6 +158,7 @@ export function applyCommand(
       if (!inBounds(size(config), command.to)) return { ok: false, reason: "out_of_bounds" };
       if (state.walls.some((w) => sameCell(w, command.to))) return { ok: false, reason: "blocked" };
       unit.target = { x: command.to.x, y: command.to.y };
+      unit.targetBlockedAtMs = null;
       repath(config, state, unit, wallKeys(state));
       return { ok: true };
     }
@@ -162,9 +192,23 @@ function onEnterCell(config: GameConfig, state: MatchState, unit: Unit): void {
   }
 }
 
+/**
+ * Units in a random order, so that when two units reach the same package in
+ * the same step, neither player always wins it.
+ */
+function shuffledUnits(state: MatchState): Unit[] {
+  const order = [...state.units];
+  for (let i = order.length - 1; i > 0; i--) {
+    const j = Math.floor(random(state) * (i + 1));
+    [order[i], order[j]] = [order[j]!, order[i]!];
+  }
+  return order;
+}
+
 function moveUnits(config: GameConfig, state: MatchState, dtMs: number): void {
   const blocked = wallKeys(state);
-  for (const unit of state.units) {
+  if (!state.units.some((u) => u.path.length > 0)) return;
+  for (const unit of shuffledUnits(state)) {
     if (unit.path.length === 0) continue;
     unit.progressMs += dtMs;
     while (unit.path.length > 0 && unit.progressMs >= config.moveMsPerCell) {
