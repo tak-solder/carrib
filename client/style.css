@@ -63,3 +63,12 @@ h1 {
 #room-info code {
   user-select: all;
 }
+#rematch {
+  margin-bottom: 12px;
+}
+#hud .bot {
+  font-size: 0.85em;
+}
+[hidden] {
+  display: none !important;
+}

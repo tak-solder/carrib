@@ -14,10 +14,11 @@ This is an early prototype. Rules and numbers are still being tuned.
 
 Controls (PC only):
 
+- Each player sees the board turned so that their own home is the bottom row and the opponent's is the top row.
 - `1` / `2` / `3` or click one of your squads to select it.
-- Left-click a cell to send the selected squad there. Squads pick up a package when they walk over it.
+- Left-click a cell to send the selected squad there. Squads pick up a package when they walk over it. Hold Shift to send it onto a cell where another of your squads stands.
 - Right-click a cell, or press `W` and then left-click, to place a wall.
-- Deliver a package to your own home column (blue: left, red: right) to score.
+- Deliver a package to your home row to score. With a carrying squad selected, clicking any of your home cells sends it there, even one where another squad stands.
 
 Wall rules:
 
@@ -78,19 +79,19 @@ The next push to `main` applies new migrations before deploying the code that us
 
 ## Project layout
 
-| Path                       | What it holds                                                                           |
-| -------------------------- | --------------------------------------------------------------------------------------- |
-| `src/shared/config.ts`     | All tunable rules (board size, speeds, wall stock, match length)                        |
-| `src/shared/game.ts`       | The simulation: `createMatch`, `applyCommand`, `step`                                   |
-| `src/shared/types.ts`      | Game state and the `Command` type players send                                          |
-| `src/shared/protocol.ts`   | WebSocket messages and input validation                                                 |
-| `src/shared/ai.ts`         | The `Controller` interface for AI opponents and the driver that asks them for decisions |
-| `src/shared/bots/`         | Built-in bots (`simple.ts`: a rule bot that fetches packages and never builds walls)    |
-| `src/worker/`              | Worker entry point and the `MatchRoom` Durable Object (one per room)                    |
-| `src/worker/seats.ts`      | Who sits in each seat (a person or an AI) and when seats are freed                      |
-| `src/worker/rate-limit.ts` | Per-socket message rate limit                                                           |
-| `src/client/`              | Browser client (Canvas 2D)                                                              |
-| `client/`                  | Static HTML and CSS                                                                     |
+| Path                       | What it holds                                                                                |
+| -------------------------- | -------------------------------------------------------------------------------------------- |
+| `src/shared/config.ts`     | All tunable rules (board size, speeds, wall stock, match length)                             |
+| `src/shared/game.ts`       | The simulation: `createMatch`, `applyCommand`, `step`                                        |
+| `src/shared/types.ts`      | Game state and the `Command` type players send                                               |
+| `src/shared/protocol.ts`   | WebSocket messages and input validation                                                      |
+| `src/shared/ai.ts`         | The `Controller` interface for AI opponents and the driver that asks them for decisions      |
+| `src/shared/bots/`         | Built-in bots (`simple.ts`: a rule bot that fetches packages and never builds walls)         |
+| `src/worker/`              | Worker entry point and the `MatchRoom` Durable Object (one per room)                         |
+| `src/worker/seats.ts`      | Who sits in each seat (a person or an AI) and when seats are freed                           |
+| `src/worker/rate-limit.ts` | Per-socket message rate limit                                                                |
+| `src/client/`              | Browser client (Canvas 2D). `view.ts` turns the board so each player's home is at the bottom |
+| `client/`                  | Static HTML and CSS                                                                          |
 
 The server is authoritative. Browsers only send commands (`move` a squad to a cell, `placeWall` on a cell), and the Durable Object validates them, runs the simulation and broadcasts snapshots. AI opponents produce the same commands: a seat can hold a person or an AI, and the room asks the AI for a decision at an interval set by its difficulty (`aiDecisionIntervalMs` in `src/shared/config.ts`) without pausing the match.
 

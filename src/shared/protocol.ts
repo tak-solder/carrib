@@ -12,6 +12,8 @@ export type ServerMessage =
       type: "state";
       connected: [boolean, boolean];
       rematchVotes: [boolean, boolean];
+      /** Which seats an AI opponent holds. */
+      bots: [boolean, boolean];
       /** `null` while waiting for the second player. */
       match: PublicMatchState | null;
     }

@@ -389,6 +389,7 @@ export class MatchRoom extends DurableObject<unknown> {
       type: "state",
       connected: [this.isConnected(0, exclude), this.isConnected(1, exclude)],
       rematchVotes: this.rematchVotes,
+      bots: [this.seats[0]?.kind === "ai", this.seats[1]?.kind === "ai"],
       match: this.match ? toPublicState(this.match) : null,
     };
     const payload = JSON.stringify(message);

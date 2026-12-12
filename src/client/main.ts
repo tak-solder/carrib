@@ -1,4 +1,5 @@
 import type { GameConfig } from "../shared/config";
+import { isHomeCell } from "../shared/game";
 import {
   HEARTBEAT_PING,
   HEARTBEAT_PONG,
@@ -8,6 +9,7 @@ import {
 } from "../shared/protocol";
 import type { Cell, Command, CommandRejection, PlayerIndex, PublicMatchState } from "../shared/types";
 import { CELL_SIZE, render } from "./render";
+import { fromScreenCell, screenSize } from "./view";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -110,7 +112,8 @@ function startGame(room: string, playerId: string): void {
   info.append("部屋 ");
   const code = document.createElement("code");
   code.textContent = room;
-  info.append(code, " ・ 相手にこのページのURLを送ってください");
+  const infoNote = document.createElement("span");
+  info.append(code, infoNote);
 
   const canvas = $<HTMLCanvasElement>("board");
   const ctx = canvas.getContext("2d")!;
@@ -122,6 +125,7 @@ function startGame(room: string, playerId: string): void {
   let match: PublicMatchState | null = null;
   let connected: [boolean, boolean] = [false, false];
   let rematchVotes: [boolean, boolean] = [false, false];
+  let bots: [boolean, boolean] = [false, false];
   let snapshotAt = performance.now();
   let selectedIndex = 0;
   let wallMode = false;
@@ -134,6 +138,15 @@ function startGame(room: string, playerId: string): void {
 
   const showNotice = (text: string) => {
     notice = { text, until: performance.now() + 2000 };
+  };
+
+  /** Swap the game for a short message and a way back to the lobby. */
+  const showRoomFull = () => {
+    for (const id of ["room-info", "hud", "board", "rematch", "help"]) $(id).hidden = true;
+    const back = document.createElement("a");
+    back.href = "/";
+    back.textContent = "トップに戻って別の部屋を作る";
+    status.after(back);
   };
 
   const protocol = location.protocol === "https:" ? "wss:" : "ws:";
@@ -183,18 +196,20 @@ function startGame(room: string, playerId: string): void {
         case "welcome":
           config = message.config;
           you = message.you;
-          canvas.width = config.boardWidth * CELL_SIZE;
-          canvas.height = config.boardHeight * CELL_SIZE;
+          canvas.width = screenSize(config).cols * CELL_SIZE;
+          canvas.height = screenSize(config).rows * CELL_SIZE;
           document.querySelectorAll("#hud .player").forEach((el) => el.classList.remove("you"));
           document.querySelector(`#hud .p${you}`)?.classList.add("you");
           break;
         case "room_full":
           stopped = ROOM_FULL_TEXT;
+          showRoomFull();
           break;
         case "state":
           onState(message.match);
           connected = message.connected;
           rematchVotes = message.rematchVotes;
+          bots = message.bots;
           snapshotAt = performance.now();
           break;
         case "rejected":
@@ -206,7 +221,12 @@ function startGame(room: string, playerId: string): void {
       // Ignore a socket we already gave up on and replaced.
       if (ws !== socket || stopped) return;
       if (NO_RETRY_CODES.has(event.code)) {
-        stopped = event.code === 4001 ? "別のタブでこの席に入り直しました" : ROOM_FULL_TEXT;
+        if (event.code === 4001) {
+          stopped = "別のタブでこの席に入り直しました";
+        } else {
+          stopped = ROOM_FULL_TEXT;
+          showRoomFull();
+        }
         return;
       }
       // Keep the last picture on screen and try again with a growing delay.
@@ -230,13 +250,14 @@ function startGame(room: string, playerId: string): void {
 
   const ownUnits = () => (match && you !== null ? match.units.filter((u) => u.owner === you) : []);
 
+  /** The board cell under the mouse. The board is turned on screen, see view.ts. */
   const cellAt = (event: MouseEvent): Cell | null => {
-    if (!config) return null;
+    if (!config || you === null) return null;
+    const { cols, rows } = screenSize(config);
     const rect = canvas.getBoundingClientRect();
-    const x = Math.floor(((event.clientX - rect.left) / rect.width) * config.boardWidth);
-    const y = Math.floor(((event.clientY - rect.top) / rect.height) * config.boardHeight);
-    if (x < 0 || y < 0 || x >= config.boardWidth || y >= config.boardHeight) return null;
-    return { x, y };
+    const x = Math.floor(((event.clientX - rect.left) / rect.width) * cols);
+    const y = Math.floor(((event.clientY - rect.top) / rect.height) * rows);
+    return fromScreenCell(config, you, { x, y });
   };
 
   canvas.addEventListener("mousemove", (event) => {
@@ -259,12 +280,16 @@ function startGame(room: string, playerId: string): void {
       return;
     }
     const units = ownUnits();
+    const unit = units[selectedIndex];
     const clicked = units.findIndex((u) => u.x === cell.x && u.y === cell.y);
-    if (clicked >= 0 && clicked !== selectedIndex) {
+    // Clicking another of your units selects it, except with Shift held, or
+    // when the selected unit carries a package and the cell is in your home
+    // row: then the click means "deliver here".
+    const delivering = unit?.carrying != null && config !== null && you !== null && isHomeCell(config, cell, you);
+    if (clicked >= 0 && clicked !== selectedIndex && !event.shiftKey && !delivering) {
       selectedIndex = clicked;
       return;
     }
-    const unit = units[selectedIndex];
     if (unit) sendCommand({ type: "move", unitId: unit.id, to: cell });
   });
   window.addEventListener("keydown", (event) => {
@@ -278,6 +303,19 @@ function startGame(room: string, playerId: string): void {
     }
   });
   rematch.addEventListener("click", () => send({ type: "rematch" }));
+
+  const updateRoomInfo = () => {
+    const opponent = you === 0 ? 1 : 0;
+    infoNote.textContent =
+      you === null
+        ? ""
+        : bots[opponent]
+          ? " ・ 相手はボットです"
+          : !match && !connected[opponent]
+            ? " ・ 相手にこのページのURLを送ってください"
+            : "";
+    for (const p of [0, 1] as const) $(`bot-${p}`).hidden = !bots[p];
+  };
 
   const statusText = (now: number): string => {
     if (notice && now < notice.until) return notice.text;
@@ -296,6 +334,10 @@ function startGame(room: string, playerId: string): void {
   const frame = () => {
     const now = performance.now();
     const since = now - snapshotAt;
+    if (config && you !== null && !stopped) updateRoomInfo();
+    if (config && you !== null && !match) {
+      render(ctx, { config, match: null, you, selectedUnitId: null, hover: null, wallMode: false, sinceSnapshotMs: 0 });
+    }
     if (config && match && you !== null) {
       const selected = ownUnits()[selectedIndex];
       render(ctx, {
