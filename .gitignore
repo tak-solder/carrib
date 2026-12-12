@@ -8,3 +8,6 @@ dist/
 .env.*
 *.log
 .DS_Store
+
+# cf build output and local state
+.cloudflare/

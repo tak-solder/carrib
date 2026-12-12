@@ -1,9 +1,9 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { createTestHarness } from "wrangler";
 import { DEFAULT_CONFIG } from "../../src/shared/config";
 import { TestClient } from "./client";
+import { createServer } from "./harness";
 
-const server = createTestHarness({ workers: [{ configPath: "./wrangler.jsonc" }] });
+const server = createServer();
 let base: URL;
 const open: TestClient[] = [];
 
@@ -41,6 +41,16 @@ async function startMatch(room: string) {
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Retries `attempt` until it returns a value, for state the room updates asynchronously. */
+async function retry<T>(attempt: () => Promise<T | null>, tries = 20): Promise<T> {
+  for (let i = 0; i < tries; i++) {
+    const result = await attempt();
+    if (result !== null) return result;
+    await sleep(100);
+  }
+  throw new Error(`gave up after ${tries} tries`);
+}
 
 describe("HTTP routing", () => {
   it("answers 404 for unknown API paths", async () => {
@@ -106,16 +116,13 @@ describe("joining a room", () => {
     await a.next("welcome");
     await a.close();
     // The room may take a moment to process the close.
-    for (let attempt = 0; ; attempt++) {
+    const welcome = await retry(async () => {
       const b = await join(room, player("b"));
-      const welcome = await b.next("welcome");
-      if (welcome.you === 0 || attempt === 20) {
-        expect(welcome.you).toBe(0);
-        break;
-      }
-      await b.close();
-      await sleep(100);
-    }
+      const message = await b.next("welcome");
+      if (message.you !== 0) await b.close();
+      return message.you === 0 ? message : null;
+    });
+    expect(welcome.you).toBe(0);
   });
 });
 
@@ -148,17 +155,12 @@ describe("reconnecting", () => {
     const { a, b } = await startMatch(room);
     await a.close();
     await b.close();
-    for (let attempt = 0; ; attempt++) {
-      const c = await join(room, player("c"));
-      const first = await c.first();
-      if (first.type === "welcome" || attempt === 20) {
-        expect(first).toMatchObject({ type: "welcome", you: 0 });
-        const state = await c.next("state");
-        expect(state.match).toBeNull();
-        break;
-      }
-      await sleep(100);
-    }
+    const c = await retry(async () => {
+      const client = await join(room, player("c"));
+      return (await client.first()).type === "welcome" ? client : null;
+    });
+    expect(await c.next("welcome")).toMatchObject({ you: 0 });
+    expect((await c.next("state")).match).toBeNull();
   });
 });
 

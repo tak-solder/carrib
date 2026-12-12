@@ -28,28 +28,40 @@ Wall rules:
 
 ## Development
 
-Requirements: Node.js 22+ and pnpm.
+Requirements: Node.js 22.23+ (or 24.22+) and pnpm.
+
+The project uses [cf](https://developers.cloudflare.com/cf/), the Cloudflare CLI. Its settings live in `cloudflare.config.ts`; cf builds with the Wrangler bundler, configured in `wrangler.config.ts`.
 
 ```sh
 pnpm install
-pnpm dev          # builds the client and starts `wrangler dev` on http://localhost:8787
-pnpm dev:client   # optional: rebuild the client on change (run in another terminal)
-pnpm test         # rule tests
+pnpm dev            # builds the client and starts `cf dev` on http://localhost:8787
+pnpm dev:client     # optional: rebuild the client on change (run in another terminal)
+pnpm test           # all tests (pnpm test:rules / pnpm test:worker for one group)
 pnpm typecheck
+pnpm lint           # oxlint
+pnpm format         # oxfmt (pnpm format:check only reports)
+pnpm build          # client bundle and `cf build` into .cloudflare/output
 ```
 
-`wrangler dev` runs Durable Objects locally, so two browser tabs on `localhost:8787` can play each other without a Cloudflare account.
+`cf dev` runs Durable Objects locally, so two browser tabs on `localhost:8787` can play each other without a Cloudflare account.
+
+### Tests
+
+- `test/*.test.ts` are rule tests for the pure simulation in `src/shared`. They are fast and need nothing else.
+- `test/worker/` starts the real Worker and `MatchRoom` Durable Object in workerd through Wrangler's test harness and talks to them over WebSockets. The harness reads Wrangler settings, so `test/worker/harness.ts` derives them from `cloudflare.config.ts`.
+
+Every pull request runs lint, format check, type check, tests and a build in GitHub Actions (`.github/workflows/ci.yml`).
 
 ## Project layout
 
-| Path | What it holds |
-| --- | --- |
-| `src/shared/config.ts` | All tunable rules (board size, speeds, wall stock, match length) |
-| `src/shared/game.ts` | The simulation: `createMatch`, `applyCommand`, `step` |
-| `src/shared/types.ts` | Game state and the `Command` type players send |
-| `src/shared/protocol.ts` | WebSocket messages and input validation |
-| `src/worker/` | Worker entry point and the `MatchRoom` Durable Object (one per room) |
-| `src/client/` | Browser client (Canvas 2D) |
-| `client/` | Static HTML and CSS |
+| Path                     | What it holds                                                        |
+| ------------------------ | -------------------------------------------------------------------- |
+| `src/shared/config.ts`   | All tunable rules (board size, speeds, wall stock, match length)     |
+| `src/shared/game.ts`     | The simulation: `createMatch`, `applyCommand`, `step`                |
+| `src/shared/types.ts`    | Game state and the `Command` type players send                       |
+| `src/shared/protocol.ts` | WebSocket messages and input validation                              |
+| `src/worker/`            | Worker entry point and the `MatchRoom` Durable Object (one per room) |
+| `src/client/`            | Browser client (Canvas 2D)                                           |
+| `client/`                | Static HTML and CSS                                                  |
 
 The server is authoritative. Browsers only send commands (`move` a squad to a cell, `placeWall` on a cell), and the Durable Object validates them, runs the simulation and broadcasts snapshots. An AI opponent can plug in later by producing the same commands.
