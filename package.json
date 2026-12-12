@@ -3,20 +3,28 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "packageManager": "pnpm@10.28.0",
   "scripts": {
-    "build": "node scripts/build-client.mjs",
-    "dev": "node scripts/build-client.mjs && wrangler dev",
-    "dev:client": "node scripts/build-client.mjs --watch",
+    "build": "cf build",
+    "dev": "cf dev",
+    "deploy": "cf build && cf deploy --prebuilt",
     "test": "vitest run",
-    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.client.json",
-    "deploy": "node scripts/build-client.mjs && wrangler deploy"
+    "test:rules": "vitest run --project rules",
+    "test:worker": "vitest run --project worker",
+    "typecheck": "cf workers types && tsc -p tsconfig.json && tsc -p tsconfig.client.json",
+    "lint": "oxlint",
+    "format": "oxfmt",
+    "format:check": "oxfmt --check",
+    "db:migration:new": "cf d1 migrations create --dir migrations"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^5.20261210.1",
-    "esbuild": "^0.28.2",
+    "@cloudflare/vite-plugin": "^2.0.3",
+    "@cloudflare/vitest-plugin": "^1.11.3",
+    "cf": "^1.1.0",
+    "oxfmt": "^0.82.0",
+    "oxlint": "^1.97.0",
     "typescript": "^7.0.2",
-    "vitest": "^5.1.2",
-    "wrangler": "^4.173.1"
-  }
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2"
+  },
+  "packageManager": "pnpm@10.28.0"
 }

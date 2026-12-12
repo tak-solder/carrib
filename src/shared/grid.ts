@@ -28,12 +28,7 @@ function neighbors(size: GridSize, c: Cell): Cell[] {
  * Returns the cells to walk through (excluding `from`, including `to`),
  * an empty array if already there, or `null` if unreachable.
  */
-export function findPath(
-  size: GridSize,
-  blocked: ReadonlySet<string>,
-  from: Cell,
-  to: Cell,
-): Cell[] | null {
+export function findPath(size: GridSize, blocked: ReadonlySet<string>, from: Cell, to: Cell): Cell[] | null {
   if (!inBounds(size, to) || blocked.has(cellKey(to))) return null;
   if (sameCell(from, to)) return [];
   const previous = new Map<string, Cell | null>([[cellKey(from), null]]);
