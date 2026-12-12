@@ -98,7 +98,7 @@ export function gridLine(from: Cell, to: Cell): Cell[] {
   const sy = Math.sign(to.y - from.y);
   const cells: Cell[] = [{ x: from.x, y: from.y }];
   let { x, y } = from;
-  for (let ix = 0, iy = 0; ix < nx || iy < ny; ) {
+  for (let ix = 0, iy = 0; ix < nx || iy < ny;) {
     // Compare (ix + 0.5) / nx with (iy + 0.5) / ny without dividing.
     const xNext = (1 + 2 * ix) * ny;
     const yNext = (1 + 2 * iy) * nx;

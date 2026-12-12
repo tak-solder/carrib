@@ -131,8 +131,7 @@ describe("simple bot walls", () => {
     state.players[BOT].wallStock = 5;
     const memory: SimpleBotMemory = { lastWallAtMs: null };
     const options = { wallIntervalMs: 5_000 };
-    const walls = () =>
-      decideSimple(observe(state), memory, options).filter((c) => c.type === "placeWall");
+    const walls = () => decideSimple(observe(state), memory, options).filter((c) => c.type === "placeWall");
 
     const first = walls();
     expect(first).toEqual([{ type: "placeWall", at: { x: 4, y: 5 } }]);
@@ -156,6 +155,7 @@ describe("simple bot walls", () => {
     const memory: SimpleBotMemory = { lastWallAtMs: null };
     // The other side walks toward packages too, so there is someone to block.
     const runner = { x: 0, y: 0 };
+    const refused: string[] = [];
     while (state.phase !== "finished") {
       if (state.phase === "playing") {
         const pkg = state.packages[0];
@@ -165,11 +165,13 @@ describe("simple bot walls", () => {
           applyCommand(config, state, 0, { type: "move", unitId: mover.id, to: { x: pkg.x, y: pkg.y } });
         }
         for (const command of decideSimple(observe(state), memory)) {
-          expect(applyCommand(config, state, BOT, command)).toEqual({ ok: true });
+          const result = applyCommand(config, state, BOT, command);
+          if (!result.ok) refused.push(`${command.type}: ${result.reason}`);
         }
       }
       step(config, state, config.aiDecisionIntervalMs.normal);
     }
+    expect(refused).toEqual([]);
     expect(state.walls.filter((w) => w.owner === BOT).length).toBeGreaterThan(5);
   });
 });

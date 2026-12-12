@@ -26,11 +26,7 @@ export interface SimpleBotMemory {
  * next to the package, and moves one cell toward the unit at a time while the
  * cell cannot take a wall. If no cell on the line can, it tries the next pair.
  */
-export function chooseWall(
-  config: Observation["config"],
-  you: PlayerIndex,
-  match: PublicMatchState,
-): Cell | null {
+export function chooseWall(config: Observation["config"], you: PlayerIndex, match: PublicMatchState): Cell | null {
   if (match.players[you].wallStock < 1) return null;
   const opponents = match.units.filter((u) => u.owner !== you && u.carrying === null);
   const pairs = match.packages
@@ -60,8 +56,7 @@ export function decideSimple(
   const commands: Command[] = [];
   // A rematch starts the clock again.
   if (memory.lastWallAtMs !== null && memory.lastWallAtMs > match.elapsedMs) memory.lastWallAtMs = null;
-  const wallReady =
-    memory.lastWallAtMs === null || match.elapsedMs - memory.lastWallAtMs >= options.wallIntervalMs;
+  const wallReady = memory.lastWallAtMs === null || match.elapsedMs - memory.lastWallAtMs >= options.wallIntervalMs;
   const wall = wallReady ? chooseWall(config, you, match) : null;
   if (wall) {
     memory.lastWallAtMs = match.elapsedMs;
