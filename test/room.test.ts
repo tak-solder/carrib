@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { RateLimiter } from "../src/worker/rate-limit";
-import { addAiRematchVotes, claimHumanSeat, releaseDisconnected, seatsReady, type Seats } from "../src/worker/seats";
+import {
+  addAiRematchVotes,
+  claimHumanSeat,
+  hasHumanSeat,
+  isSocketAlive,
+  releaseDisconnected,
+  restoreSeats,
+  seatsReady,
+  type Seats,
+} from "../src/worker/seats";
 
 describe("seats", () => {
   it("gives a returning player the same seat and refuses a third person", () => {
@@ -43,5 +52,38 @@ describe("RateLimiter", () => {
     expect(limiter.take(100)).toBe("drop");
     expect(limiter.take(500)).toBe("ok"); // 0.5 s at 2/s refills one token
     expect(limiter.take(500)).toBe("first_drop");
+  });
+});
+
+describe("restoring seats after a restart", () => {
+  it("frees people who did not come back and keeps those who did", () => {
+    const seats: Seats = [
+      { kind: "human", playerId: "alice" },
+      { kind: "human", playerId: "bob" },
+    ];
+    const votes: [boolean, boolean] = [true, true];
+    restoreSeats(seats, votes, (slot) => slot === 0);
+    expect(seats).toEqual([{ kind: "human", playerId: "alice" }, null]);
+    expect(votes).toEqual([true, false]);
+  });
+
+  it("empties a room that would be left with only an AI", () => {
+    const seats: Seats = [
+      { kind: "human", playerId: "alice" },
+      { kind: "ai", bot: "simple", difficulty: "easy" },
+    ];
+    const votes: [boolean, boolean] = [false, true];
+    restoreSeats(seats, votes, () => false);
+    expect(seats).toEqual([null, null]);
+    expect(votes).toEqual([false, false]);
+    expect(hasHumanSeat(seats)).toBe(false);
+  });
+});
+
+describe("isSocketAlive", () => {
+  it("needs an open socket that was heard from within the timeout", () => {
+    expect(isSocketAlive(true, 1_000, 40_000, 45_000)).toBe(true);
+    expect(isSocketAlive(true, 1_000, 47_000, 45_000)).toBe(false);
+    expect(isSocketAlive(false, 40_000, 40_000, 45_000)).toBe(false);
   });
 });

@@ -59,3 +59,35 @@ export function releaseDisconnected(
 export function addAiRematchVotes(seats: Seats, rematchVotes: [boolean, boolean]): void {
   for (const slot of SLOTS) if (seats[slot]?.kind === "ai") rematchVotes[slot] = true;
 }
+
+export function hasHumanSeat(seats: Seats): boolean {
+  return seats.some((seat) => seat?.kind === "human");
+}
+
+/**
+ * Seats saved before the room went idle or restarted. People without an open
+ * socket lose their seat, and a room left with only AI seats starts empty, so
+ * nobody waits for someone who is not coming back.
+ */
+export function restoreSeats(
+  seats: Seats,
+  rematchVotes: [boolean, boolean],
+  isConnected: (slot: PlayerIndex) => boolean,
+): void {
+  releaseDisconnected(seats, rematchVotes, isConnected);
+  if (!hasHumanSeat(seats)) {
+    seats[0] = null;
+    seats[1] = null;
+    rematchVotes[0] = false;
+    rematchVotes[1] = false;
+  }
+}
+
+/**
+ * A socket counts as connected only while it is open and the browser was heard
+ * from recently (a ping or the connection itself). A laptop that went to sleep
+ * can leave a socket open on the server for a long time.
+ */
+export function isSocketAlive(open: boolean, lastHeardMs: number, nowMs: number, timeoutMs: number): boolean {
+  return open && nowMs - lastHeardMs <= timeoutMs;
+}
