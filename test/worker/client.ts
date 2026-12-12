@@ -31,10 +31,16 @@ export class TestClient {
     });
   }
 
-  static async connect(base: URL, room: string, player: string): Promise<TestClient> {
+  static async connect(
+    base: URL,
+    room: string,
+    player: string,
+    extra: Record<string, string> = {},
+  ): Promise<TestClient> {
     const url = new URL(`/api/rooms/${room}/ws`, base);
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
     url.searchParams.set("player", player);
+    for (const [key, value] of Object.entries(extra)) url.searchParams.set(key, value);
     const client = new TestClient(url.href);
     await new Promise<void>((resolve, reject) => {
       client.socket.addEventListener("open", () => resolve(), { once: true });

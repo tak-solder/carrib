@@ -67,13 +67,18 @@ describe("simple bot", () => {
   it("collects packages and scores over a match", () => {
     const cfg = DEFAULT_CONFIG;
     const state = createMatch(cfg, 7);
+    const rejected: unknown[] = [];
     while (state.phase !== "finished") {
       if (state.phase === "playing") {
         const decided = decideSimple({ config: cfg, you: 1, match: toPublicState(state) });
-        for (const command of decided) expect(applyCommand(cfg, state, 1, command)).toEqual({ ok: true });
+        for (const command of decided) {
+          const result = applyCommand(cfg, state, 1, command);
+          if (!result.ok) rejected.push({ command, result });
+        }
       }
       step(cfg, state, cfg.aiDecisionIntervalMs.normal);
     }
+    expect(rejected).toEqual([]);
     expect(state.players[1].score).toBeGreaterThan(0);
     expect(state.players[0].score).toBe(0);
     expect(state.winner).toBe(1);

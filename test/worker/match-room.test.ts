@@ -24,8 +24,8 @@ let roomCounter = 0;
 const newRoom = () => `ROOM${++roomCounter}`;
 const player = (name: string) => `player-${name}-${roomCounter}`;
 
-async function join(room: string, playerId: string): Promise<TestClient> {
-  const client = await TestClient.connect(base, room, playerId);
+async function join(room: string, playerId: string, extra: Record<string, string> = {}): Promise<TestClient> {
+  const client = await TestClient.connect(base, room, playerId, extra);
   open.push(client);
   return client;
 }
@@ -200,7 +200,17 @@ describe("messages", () => {
       b.clear();
       b.send({ type: "command", command: { type: "placeWall", at: { x: 0, y: 0 } } });
       expect((await b.next("rejected")).reason).toBe("home_zone");
+
+      // Only the sender hears about a rejected command.
+      await sleep(300);
+      expect(a.messages.filter((m) => m.type === "rejected")).toEqual([]);
     },
     DEFAULT_CONFIG.countdownMs + 15_000,
   );
+
+  it("starts a match against a bot opponent when the first visitor asks for one", async () => {
+    const a = await join(newRoom(), player("a"), { opponent: "bot" });
+    expect((await a.next("welcome")).you).toBe(0);
+    await a.next("state", (m) => m.match?.phase === "countdown");
+  });
 });

@@ -116,21 +116,20 @@ describe("where walls can go", () => {
 });
 
 describe("walls and moving units", () => {
-  it("lets a wall go on the cell a unit is stepping into, and the unit never enters it", () => {
+  it("refuses a wall on the cell a unit is stepping into, but re-routes around one further ahead", () => {
     const { cfg, state } = playing();
     const u = unit(state, "p0-u0");
     const row = u.y;
-    applyCommand(cfg, state, 0, { type: "move", unitId: u.id, to: { x: 3, y: row } });
+    applyCommand(cfg, state, 0, { type: "move", unitId: u.id, to: { x: 4, y: row } });
     step(cfg, state, cfg.moveMsPerCell / 2);
     expect(u.x).toBe(0);
-    expect(applyCommand(cfg, state, 1, wallAt({ x: 1, y: row }))).toEqual({ ok: true });
-    for (let t = 0; t < 20 && u.target; t++) {
+    expect(applyCommand(cfg, state, 1, wallAt({ x: 1, y: row }))).toEqual({ ok: false, reason: "occupied" });
+    expect(applyCommand(cfg, state, 1, wallAt({ x: 2, y: row }))).toEqual({ ok: true });
+    for (let t = 0; t < 200 && u.target; t++) {
       step(cfg, state, cfg.tickMs);
-      expect(u.x === 1 && u.y === row).toBe(false);
+      expect(u.x === 2 && u.y === row).toBe(false);
     }
-    // Keep walking until the unit arrives.
-    step(cfg, state, cfg.moveMsPerCell * 10);
-    expect({ x: u.x, y: u.y }).toEqual({ x: 3, y: row });
+    expect({ x: u.x, y: u.y }).toEqual({ x: 4, y: row });
   });
 
   it("stops a unit whose destination gets walled", () => {
