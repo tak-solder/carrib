@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { fromScreenCell, screenSize, toScreenCell, toScreenPoint } from "../src/client/view";
+import {
+  fromScreenCell,
+  screenSize,
+  toScreenCell,
+  toScreenPoint,
+  unitIndex,
+  unitIndexForNumber,
+  unitNumber,
+} from "../src/client/view";
 import { DEFAULT_CONFIG, type GameConfig } from "../src/shared/config";
-import { homeColumn } from "../src/shared/game";
+import { createMatch, homeColumn } from "../src/shared/game";
 import type { PlayerIndex } from "../src/shared/types";
 
 // A board that is not square, so mixed-up width and height show up.
@@ -40,7 +48,12 @@ describe("board view", () => {
 
   it.each(players)("returns null for clicks outside the board, for player %i", (you) => {
     const { cols, rows } = screenSize(config);
-    for (const screen of [{ x: -1, y: 0 }, { x: 0, y: -1 }, { x: cols, y: 0 }, { x: 0, y: rows }]) {
+    for (const screen of [
+      { x: -1, y: 0 },
+      { x: 0, y: -1 },
+      { x: cols, y: 0 },
+      { x: 0, y: rows },
+    ]) {
       expect(fromScreenCell(config, you, screen)).toBeNull();
     }
   });
@@ -70,5 +83,27 @@ describe("board view", () => {
     const step1 = [toScreenPoint(config, 1, { x: 6.5, y: 2.5 }), toScreenPoint(config, 1, { x: 5.5, y: 2.5 })];
     expect(step0[1]!.y).toBeLessThan(step0[0]!.y);
     expect(step1[1]!.y).toBeLessThan(step1[0]!.y);
+  });
+
+  it.each(players)("numbers player %i's squads 1, 2, 3 from left to right at the start", (you) => {
+    for (const c of [config, DEFAULT_CONFIG]) {
+      const own = createMatch(c, 1).units.filter((u) => u.owner === you);
+      const byScreenX = [...own].sort((a, b) => toScreenCell(c, you, a).x - toScreenCell(c, you, b).x);
+      expect(byScreenX.map((u) => unitNumber(c, you, unitIndex(u.id)))).toEqual([1, 2, 3]);
+    }
+  });
+
+  it.each(players)("maps each number key back to the squad that shows that number, for player %i", (you) => {
+    for (let index = 0; index < config.unitsPerPlayer; index++) {
+      const n = unitNumber(config, you, index);
+      expect(n).toBeGreaterThanOrEqual(1);
+      expect(n).toBeLessThanOrEqual(config.unitsPerPlayer);
+      expect(unitIndexForNumber(config, you, n)).toBe(index);
+    }
+  });
+
+  it("reads a squad's index from its id", () => {
+    expect(unitIndex("p0-u0")).toBe(0);
+    expect(unitIndex("p1-u2")).toBe(2);
   });
 });

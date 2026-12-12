@@ -1,7 +1,7 @@
 import type { GameConfig } from "../shared/config";
 import { homeColumn } from "../shared/game";
 import type { Cell, PlayerIndex, PublicMatchState, Unit } from "../shared/types";
-import { screenSize, toScreenCell, toScreenPoint } from "./view";
+import { screenSize, toScreenCell, toScreenPoint, unitIndex, unitNumber } from "./view";
 
 export const CELL_SIZE = 48;
 
@@ -142,7 +142,7 @@ export function render(ctx: CanvasRenderingContext2D, view: RenderView): void {
       ctx.font = "bold 13px system-ui, sans-serif";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText(String(Number(unit.id.split("-u")[1]) + 1), c.x, c.y);
+      ctx.fillText(String(unitNumber(config, you, unitIndex(unit.id))), c.x, c.y);
     }
     if (unit.carrying !== null) {
       // A small badge on the unit's corner, so the number stays readable.
