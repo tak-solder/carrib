@@ -14,6 +14,11 @@ export interface Observation {
  */
 export interface Controller {
   decide(observation: Observation): Promise<Command[]>;
+  /**
+   * Asked once during the countdown for `placeUnit` commands. Without it, or
+   * if it answers too late, the units keep the default placement.
+   */
+  place?(observation: Observation): Promise<Command[]>;
 }
 
 /**
@@ -24,6 +29,7 @@ export interface Controller {
 export class ControllerDriver {
   private lastAskedAtMs = Number.NEGATIVE_INFINITY;
   private inFlight = false;
+  private askedToPlace = false;
   private generation = 0;
 
   constructor(
@@ -36,7 +42,30 @@ export class ControllerDriver {
   reset(): void {
     this.generation++;
     this.inFlight = false;
+    this.askedToPlace = false;
     this.lastAskedAtMs = Number.NEGATIVE_INFINITY;
+  }
+
+  /**
+   * Call on every countdown tick. Asks the controller where to place its
+   * units, once per match, and hands the answer to `apply`.
+   */
+  pollPlacement(observe: () => Observation, apply: (commands: Command[]) => void): void {
+    if (this.askedToPlace || !this.controller.place) return;
+    this.askedToPlace = true;
+    const generation = this.generation;
+    let pending: Promise<Command[]>;
+    try {
+      pending = this.controller.place(observe());
+    } catch {
+      return;
+    }
+    pending.then(
+      (commands) => {
+        if (generation === this.generation) apply(commands);
+      },
+      () => {},
+    );
   }
 
   /**

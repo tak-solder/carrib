@@ -12,6 +12,7 @@ import {
 } from "../shared/protocol";
 import type { MatchState, PlayerIndex } from "../shared/types";
 import { RateLimiter } from "./rate-limit";
+import { statePayloads } from "./state-message";
 import {
   SLOTS,
   addAiRematchVotes,
@@ -310,6 +311,7 @@ export class MatchRoom extends DurableObject<unknown> {
     const dt = Math.min(now - this.lastTickAt, this.config.tickMs * 5);
     this.lastTickAt = now;
     step(this.config, match, dt);
+    if (match.phase === "countdown") this.pollPlacements(match);
     if (match.phase === "playing") this.pollControllers(match);
     await this.dropSilentSockets(now);
     if (this.match !== match) return;
@@ -333,6 +335,23 @@ export class MatchRoom extends DurableObject<unknown> {
     }
   }
 
+  /** Asks AI seats where to place their units, once per match. */
+  private pollPlacements(match: MatchState): void {
+    for (const [slot, driver] of this.drivers) {
+      // Same view as a person gets: the opponent's units are not in it.
+      const observe = (): Observation => ({
+        config: this.config,
+        you: slot,
+        match: structuredClone(toPublicState(match, slot)),
+      });
+      driver.pollPlacement(observe, (commands) => {
+        if (this.match !== match || match.phase !== "countdown") return;
+        for (const command of commands) applyCommand(this.config, match, slot, command);
+        this.broadcast();
+      });
+    }
+  }
+
   /** Asks AI seats for decisions without waiting for their answers. */
   private pollControllers(match: MatchState): void {
     for (const [slot, driver] of this.drivers) {
@@ -341,7 +360,7 @@ export class MatchRoom extends DurableObject<unknown> {
       const observe = (): Observation => ({
         config: this.config,
         you: slot,
-        match: structuredClone(toPublicState(match)),
+        match: structuredClone(toPublicState(match, slot)),
       });
       driver.poll(match.elapsedMs, observe, (commands) => {
         // The answer may arrive after the match ended or a new one began.
@@ -385,18 +404,20 @@ export class MatchRoom extends DurableObject<unknown> {
   }
 
   private broadcast(exclude?: WebSocket): void {
-    const message: ServerMessage = {
-      type: "state",
-      connected: [this.isConnected(0, exclude), this.isConnected(1, exclude)],
-      rematchVotes: this.rematchVotes,
-      bots: [this.seats[0]?.kind === "ai", this.seats[1]?.kind === "ai"],
-      match: this.match ? toPublicState(this.match) : null,
-    };
-    const payload = JSON.stringify(message);
+    const payloads = statePayloads(
+      {
+        connected: [this.isConnected(0, exclude), this.isConnected(1, exclude)],
+        rematchVotes: this.rematchVotes,
+        bots: [this.seats[0]?.kind === "ai", this.seats[1]?.kind === "ai"],
+      },
+      this.match,
+    );
     for (const ws of this.ctx.getWebSockets()) {
-      if (ws === exclude || !ws.deserializeAttachment()) continue;
+      if (ws === exclude) continue;
+      const att = ws.deserializeAttachment() as SocketAttachment | null;
+      if (!att) continue;
       try {
-        ws.send(payload);
+        ws.send(payloads[att.slot]);
       } catch {
         // The socket is closing; its close handler will clean up.
       }

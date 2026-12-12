@@ -10,12 +10,13 @@ This is an early prototype. Rules and numbers are still being tuned.
 
 1. Open the page and press **部屋を作る** (create room).
 2. Open the same URL in a second tab or send it to a friend.
-3. The match starts after a short countdown once both players are in.
+3. Once both players are in, a 5-second countdown starts. During it, each player picks the starting cells of their squads in their own home row. Squads you do not move stay in the middle of the row. Neither player sees the other's placement until the match starts.
 
 Controls (PC only):
 
 - Each player sees the board turned so that their own home is the bottom row and the opponent's is the top row.
 - `1` / `2` / `3` or click one of your squads to select it.
+- During the countdown, click a cell of your home row to put the selected squad there. The next squad is selected after each placement.
 - Left-click a cell to send the selected squad there. Squads pick up a package when they walk over it. Hold Shift to send it onto a cell where another of your squads stands.
 - Right-click a cell, or press `W` and then left-click, to place a wall.
 - Deliver a package to your home row to score. With a carrying squad selected, clicking any of your home cells sends it there, even one where another squad stands.
