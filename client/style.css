@@ -42,3 +42,12 @@ h1 {
 #status { min-height: 1.5em; margin: 8px 0; }
 #room-info { font-size: 0.9rem; }
 #room-info code { user-select: all; }
+#rematch {
+  margin-bottom: 12px;
+}
+#hud .bot {
+  font-size: 0.85em;
+}
+[hidden] {
+  display: none !important;
+}

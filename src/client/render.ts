@@ -1,6 +1,7 @@
 import type { GameConfig } from "../shared/config";
 import { homeColumn } from "../shared/game";
 import type { Cell, PlayerIndex, PublicMatchState, Unit } from "../shared/types";
+import { screenSize, toScreenCell, toScreenPoint } from "./view";
 
 export const CELL_SIZE = 48;
 
@@ -18,7 +19,8 @@ const COLORS = {
 
 export interface RenderView {
   config: GameConfig;
-  match: PublicMatchState;
+  /** `null` while waiting for the opponent: only the empty board is drawn. */
+  match: PublicMatchState | null;
   you: PlayerIndex;
   selectedUnitId: string | null;
   hover: Cell | null;
@@ -35,51 +37,61 @@ export function unitDrawPosition(config: GameConfig, unit: Unit, sinceSnapshotMs
   return { x: unit.x + (next.x - unit.x) * t, y: unit.y + (next.y - unit.y) * t };
 }
 
-function center(c: Cell): Cell {
-  return { x: (c.x + 0.5) * CELL_SIZE, y: (c.y + 0.5) * CELL_SIZE };
-}
-
 export function render(ctx: CanvasRenderingContext2D, view: RenderView): void {
-  const { config, match } = view;
-  const w = config.boardWidth * CELL_SIZE;
-  const h = config.boardHeight * CELL_SIZE;
-  const animate = match.phase === "playing" ? view.sinceSnapshotMs : 0;
+  const { config, match, you } = view;
+  const { cols, rows } = screenSize(config);
+  const w = cols * CELL_SIZE;
+  const h = rows * CELL_SIZE;
+  /** Pixel center of a board point given in cell units. */
+  const at = (point: Cell): Cell => {
+    const p = toScreenPoint(config, you, point);
+    return { x: p.x * CELL_SIZE, y: p.y * CELL_SIZE };
+  };
+  const centerOf = (cell: Cell): Cell => at({ x: cell.x + 0.5, y: cell.y + 0.5 });
+  /** Fills the screen square of a board cell, inset by `inset` pixels. */
+  const fillCell = (cell: Cell, inset = 0) => {
+    const s = toScreenCell(config, you, cell);
+    ctx.fillRect(s.x * CELL_SIZE + inset, s.y * CELL_SIZE + inset, CELL_SIZE - inset * 2, CELL_SIZE - inset * 2);
+  };
   ctx.clearRect(0, 0, w, h);
 
-  // Floor and home zones.
+  // Floor and home zones: yours is the bottom row, the opponent's the top row.
   ctx.fillStyle = COLORS.floor;
   ctx.fillRect(0, 0, w, h);
   for (const player of [0, 1] as const) {
     ctx.fillStyle = COLORS.home[player];
-    ctx.fillRect(homeColumn(config, player) * CELL_SIZE, 0, CELL_SIZE, h);
+    for (let y = 0; y < config.boardHeight; y++) fillCell({ x: homeColumn(config, player), y });
   }
 
   // Grid lines.
   ctx.strokeStyle = COLORS.grid;
   ctx.lineWidth = 1;
   ctx.beginPath();
-  for (let x = 0; x <= config.boardWidth; x++) {
+  for (let x = 0; x <= cols; x++) {
     ctx.moveTo(x * CELL_SIZE + 0.5, 0);
     ctx.lineTo(x * CELL_SIZE + 0.5, h);
   }
-  for (let y = 0; y <= config.boardHeight; y++) {
+  for (let y = 0; y <= rows; y++) {
     ctx.moveTo(0, y * CELL_SIZE + 0.5);
     ctx.lineTo(w, y * CELL_SIZE + 0.5);
   }
   ctx.stroke();
 
+  if (!match) return;
+  const animate = match.phase === "playing" ? view.sinceSnapshotMs : 0;
+
   if (view.hover) {
     ctx.fillStyle = view.wallMode ? COLORS.wallPreview : COLORS.hover;
-    ctx.fillRect(view.hover.x * CELL_SIZE, view.hover.y * CELL_SIZE, CELL_SIZE, CELL_SIZE);
+    fillCell(view.hover);
   }
 
   for (const wall of match.walls) {
     ctx.fillStyle = COLORS.wall[wall.owner];
-    ctx.fillRect(wall.x * CELL_SIZE + 2, wall.y * CELL_SIZE + 2, CELL_SIZE - 3, CELL_SIZE - 3);
+    fillCell(wall, 2);
   }
 
   for (const pkg of match.packages) {
-    const c = center(pkg);
+    const c = centerOf(pkg);
     ctx.fillStyle = COLORS.package;
     ctx.fillRect(c.x - 10, c.y - 10, 20, 20);
   }
@@ -88,40 +100,47 @@ export function render(ctx: CanvasRenderingContext2D, view: RenderView): void {
   ctx.setLineDash([4, 4]);
   ctx.lineWidth = 2;
   for (const unit of match.units) {
-    if (unit.owner !== view.you || unit.path.length === 0) continue;
-    const start = center(unitDrawPosition(config, unit, animate));
+    if (unit.owner !== you || unit.path.length === 0) continue;
+    const start = centerOf(unitDrawPosition(config, unit, animate));
     ctx.strokeStyle = COLORS.unit[unit.owner];
     ctx.beginPath();
     ctx.moveTo(start.x, start.y);
     for (const cell of unit.path) {
-      const c = center(cell);
+      const c = centerOf(cell);
       ctx.lineTo(c.x, c.y);
     }
     ctx.stroke();
   }
   ctx.setLineDash([]);
 
+  const radius = CELL_SIZE * 0.32;
   for (const unit of match.units) {
-    const c = center(unitDrawPosition(config, unit, animate));
+    const c = centerOf(unitDrawPosition(config, unit, animate));
     ctx.fillStyle = COLORS.unit[unit.owner];
     ctx.beginPath();
-    ctx.arc(c.x, c.y, CELL_SIZE * 0.32, 0, Math.PI * 2);
+    ctx.arc(c.x, c.y, radius, 0, Math.PI * 2);
     ctx.fill();
     if (unit.id === view.selectedUnitId) {
       ctx.strokeStyle = COLORS.selection;
       ctx.lineWidth = 3;
       ctx.stroke();
     }
-    if (unit.carrying !== null) {
-      ctx.fillStyle = COLORS.package;
-      ctx.fillRect(c.x - 7, c.y - 7, 14, 14);
-    }
-    if (unit.owner === view.you) {
+    if (unit.owner === you) {
       ctx.fillStyle = "#ffffff";
       ctx.font = "bold 13px system-ui, sans-serif";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText(String(Number(unit.id.split("-u")[1]) + 1), c.x, c.y - (unit.carrying !== null ? 13 : 0));
+      ctx.fillText(String(Number(unit.id.split("-u")[1]) + 1), c.x, c.y);
+    }
+    if (unit.carrying !== null) {
+      // A small badge on the unit's corner, so the number stays readable.
+      const bx = c.x + radius * 0.55;
+      const by = c.y - radius * 1.15;
+      ctx.fillStyle = COLORS.package;
+      ctx.strokeStyle = COLORS.selection;
+      ctx.lineWidth = 1.5;
+      ctx.fillRect(bx, by, 12, 12);
+      ctx.strokeRect(bx, by, 12, 12);
     }
   }
 }
