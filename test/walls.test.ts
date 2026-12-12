@@ -31,7 +31,11 @@ describe("walls cannot fully block the board", () => {
   it("refuses the last wall that would enclose a single interior cell", () => {
     const { cfg, state } = playing();
     state.players[0].wallStock = 99;
-    for (const at of [{ x: 4, y: 8 }, { x: 6, y: 8 }, { x: 5, y: 7 }]) {
+    for (const at of [
+      { x: 4, y: 8 },
+      { x: 6, y: 8 },
+      { x: 5, y: 7 },
+    ]) {
       expect(applyCommand(cfg, state, 0, wallAt(at))).toEqual({ ok: true });
     }
     expect(canPlaceWall(cfg, state, 0, { x: 5, y: 9 })).toEqual({ ok: false, reason: "would_split_board" });
@@ -185,7 +189,7 @@ describe("wall stock", () => {
     const { cfg, state } = playing();
     state.players[0].wallStock = 0;
     state.players[1].wallStock = 0;
-    for (const u of state.units.filter((u) => u.owner === 0)) {
+    for (const u of state.units.filter((each) => each.owner === 0)) {
       applyCommand(cfg, state, 0, { type: "move", unitId: u.id, to: { x: 5, y: u.y } });
     }
     // Run ticks while player 0's units are still mid-step on their home column.
@@ -201,7 +205,7 @@ describe("wall stock", () => {
     const { cfg, state } = playing();
     moveEveryoneOffHome(cfg, state);
     // Player 0's units stand in player 1's home column.
-    for (const u of state.units.filter((u) => u.owner === 0)) u.x = cfg.boardWidth - 1;
+    for (const u of state.units.filter((each) => each.owner === 0)) u.x = cfg.boardWidth - 1;
     state.players[0].wallStock = 0;
     step(cfg, state, cfg.wall.regenMs - 1);
     expect(state.players[0].wallStock).toBe(0);

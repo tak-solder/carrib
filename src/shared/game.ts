@@ -1,15 +1,7 @@
 import type { GameConfig } from "./config";
 import { cellKey, findPath, inBounds, isConnected, sameCell } from "./grid";
 import { nextRandom } from "./rng";
-import type {
-  Cell,
-  Command,
-  CommandResult,
-  MatchState,
-  PlayerIndex,
-  PlayerState,
-  Unit,
-} from "./types";
+import type { Cell, Command, CommandResult, MatchState, PlayerIndex, PlayerState, Unit } from "./types";
 
 const size = (config: GameConfig) => ({ width: config.boardWidth, height: config.boardHeight });
 
@@ -107,12 +99,7 @@ function repathAll(config: GameConfig, state: MatchState): void {
   for (const unit of state.units) repath(config, state, unit, blocked);
 }
 
-export function canPlaceWall(
-  config: GameConfig,
-  state: MatchState,
-  player: PlayerIndex,
-  at: Cell,
-): CommandResult {
+export function canPlaceWall(config: GameConfig, state: MatchState, player: PlayerIndex, at: Cell): CommandResult {
   if (state.phase !== "playing") return { ok: false, reason: "not_playing" };
   if (!inBounds(size(config), at)) return { ok: false, reason: "out_of_bounds" };
   if (state.players[player].wallStock < 1) return { ok: false, reason: "no_stock" };
@@ -153,8 +140,7 @@ export function applyCommand(
         x: command.at.x,
         y: command.at.y,
         owner: player,
-        expiresAtMs:
-          config.wall.lifetimeMs === null ? null : state.elapsedMs + config.wall.lifetimeMs,
+        expiresAtMs: config.wall.lifetimeMs === null ? null : state.elapsedMs + config.wall.lifetimeMs,
       });
       repathAll(config, state);
       return { ok: true };

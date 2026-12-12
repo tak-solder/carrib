@@ -60,9 +60,7 @@ export interface MatchState {
  * Everything a player can do. Human input and future AI opponents both produce
  * these commands, so the simulation does not care who is playing.
  */
-export type Command =
-  | { type: "move"; unitId: string; to: Cell }
-  | { type: "placeWall"; at: Cell };
+export type Command = { type: "move"; unitId: string; to: Cell } | { type: "placeWall"; at: Cell };
 
 export type CommandRejection =
   | "not_playing"

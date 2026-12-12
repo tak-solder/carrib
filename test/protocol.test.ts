@@ -4,7 +4,9 @@ import { PLAYER_ID_PATTERN, ROOM_CODE_PATTERN, parseClientMessage } from "../src
 describe("parseClientMessage", () => {
   it("accepts a rematch vote and a move", () => {
     expect(parseClientMessage('{"type":"rematch"}')).toEqual({ type: "rematch" });
-    expect(parseClientMessage('{"type":"command","command":{"type":"move","unitId":"p1-u2","to":{"x":0,"y":10}}}')).toEqual({
+    expect(
+      parseClientMessage('{"type":"command","command":{"type":"move","unitId":"p1-u2","to":{"x":0,"y":10}}}'),
+    ).toEqual({
       type: "command",
       command: { type: "move", unitId: "p1-u2", to: { x: 0, y: 10 } },
     });

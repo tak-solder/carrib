@@ -15,7 +15,7 @@ export class TestClient {
     this.socket.addEventListener("message", (event) => {
       const message = JSON.parse(String(event.data)) as ServerMessage;
       this.messages.push(message);
-      for (const waiter of [...this.waiters]) {
+      for (const waiter of this.waiters.slice()) {
         if (waiter.match(message)) {
           this.waiters.splice(this.waiters.indexOf(waiter), 1);
           waiter.resolve(message);

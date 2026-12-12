@@ -48,6 +48,11 @@ function showLobby(): void {
   });
 }
 
+function formatClock(ms: number): string {
+  const total = Math.max(0, Math.ceil(ms / 1000));
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
+}
+
 function startGame(room: string): void {
   $("game").hidden = false;
   const info = $("room-info");
@@ -170,11 +175,6 @@ function startGame(room: string): void {
     }
   });
   rematch.addEventListener("click", () => send({ type: "rematch" }));
-
-  const formatClock = (ms: number) => {
-    const total = Math.max(0, Math.ceil(ms / 1000));
-    return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
-  };
 
   const statusText = (now: number): string => {
     if (notice && now < notice.until) return notice.text;
