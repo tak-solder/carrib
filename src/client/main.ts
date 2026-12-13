@@ -12,6 +12,7 @@ import { CELL_SIZE, render } from "./render";
 import {
   fromScreenCell,
   nearBorder,
+  rightClickWall,
   screenSize,
   unitIndex,
   unitIndexForNumber,
@@ -286,7 +287,9 @@ function startGame(room: string, playerId: string): void {
   });
   canvas.addEventListener("contextmenu", (event) => {
     event.preventDefault();
-    placeWall(wallAtPoint(pointAt(event)));
+    // Only near a border, where the preview shows; wall mode places anywhere.
+    const point = pointAt(event);
+    if (point && config && you !== null) placeWall(rightClickWall(config, you, point));
   });
   canvas.addEventListener("click", (event) => {
     if (wallMode) {

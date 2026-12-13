@@ -118,6 +118,16 @@ export function wallAtScreenPoint(config: GameConfig, you: PlayerIndex, point: C
   return wallFromSegment(fromScreenPoint(config, you, a), fromScreenPoint(config, you, b));
 }
 
+/**
+ * The wall a right-click at `point` places. Right-click works outside wall
+ * mode, where the preview shows only near a border, so it places a wall only
+ * there too: what the player sees is what the click does. Returns `null`
+ * elsewhere, and a right-click there does nothing.
+ */
+export function rightClickWall(config: GameConfig, you: PlayerIndex, point: Cell): WallPlacement | null {
+  return nearBorder(config, point) ? wallAtScreenPoint(config, you, point) : null;
+}
+
 /** Walls fade out over the last this many milliseconds before they disappear. */
 export const WALL_FADE_MS = 5_000;
 

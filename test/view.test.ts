@@ -9,6 +9,7 @@ import {
   unitIndexForNumber,
   unitNumber,
   nearBorder,
+  rightClickWall,
   WALL_FADE_MS,
   WALL_MIN_OPACITY,
   wallAtScreenPoint,
@@ -197,6 +198,22 @@ describe("picking a wall with the pointer", () => {
     expect(nearBorder(config, { x: 0.05, y: 2.5 })).toBe(false);
     expect(nearBorder(config, { x: cols - 0.05, y: 2.5 })).toBe(false);
     expect(nearBorder(config, { x: 2.5, y: rows + 1 })).toBe(false);
+  });
+
+  it.each(players)("places a wall with right-click only near a border, for player %i", (you) => {
+    // The middle of a cell: no wall, as no preview shows there.
+    expect(rightClickWall(config, you, { x: 2.5, y: 2.5 })).toBeNull();
+    expect(rightClickWall(config, you, { x: 2.75, y: 2.5 })).toBeNull();
+    // Near a border: the same wall the preview and wall mode would give.
+    for (const point of [
+      { x: 2.9, y: 2.5 },
+      { x: 2.5, y: 3.1 },
+    ]) {
+      expect(rightClickWall(config, you, point)).toEqual(wallAtScreenPoint(config, you, point));
+      expect(rightClickWall(config, you, point)).not.toBeNull();
+    }
+    // Wall mode still places a wall from the middle of a cell.
+    expect(wallAtScreenPoint(config, you, { x: 2.5, y: 2.5 })).not.toBeNull();
   });
 
   it("keeps walls on the board when pointing at its edge", () => {

@@ -18,7 +18,7 @@ Controls (PC only):
 - `1` / `2` / `3` or click one of your squads to select it.
 - During the countdown, click a cell of your home row to put the selected squad there. The next squad is selected after each placement.
 - Left-click a cell to send the selected squad there. Squads pick up a package when they walk over it. Hold Shift to send it onto a cell where another of your squads stands.
-- Right-click near a grid line, or press `W` and then left-click, to place a wall there. The wall goes on the borders between cells, centered on the grid point nearest to the pointer, along the line the pointer is closer to. A preview shows where it would go.
+- Right-click within 0.2 cells of a grid line, or press `W` and then left-click anywhere, to place a wall. The wall goes on the grid line nearest to the pointer, covers the border next to the pointer and reaches toward the pointer's half. A preview shows where it would go: outside wall mode only near a line, where right-click works.
 - Deliver a package to your home row to score. With a carrying squad selected, clicking any of your home cells sends it there, even one where another squad stands.
 
 Wall rules:
