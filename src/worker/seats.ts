@@ -8,6 +8,11 @@ export type Seats = [Seat | null, Seat | null];
 
 export const SLOTS = [0, 1] as const satisfies readonly PlayerIndex[];
 
+/** True if `playerId` already sits in one of the seats. */
+export function holdsSeat(seats: Seats, playerId: string): boolean {
+  return seats.some((seat) => seat?.kind === "human" && seat.playerId === playerId);
+}
+
 /**
  * Gives `playerId` its seat back if it already has one, or the first free
  * seat. Returns `null` if the room is full.

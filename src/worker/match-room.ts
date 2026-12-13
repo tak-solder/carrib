@@ -18,6 +18,7 @@ import {
   addAiRematchVotes,
   claimHumanSeat,
   hasHumanSeat,
+  holdsSeat,
   isSocketAlive,
   releaseDisconnected,
   restoreSeats,
@@ -125,11 +126,18 @@ export class MatchRoom extends DurableObject<unknown> {
       this.seats[1] = { kind: "ai", bot: "simple", difficulty: "normal" };
     }
 
+    const returning = holdsSeat(this.seats, playerId);
     const slot = claimHumanSeat(this.seats, playerId);
     if (slot === null) {
       this.send(server, { type: "room_full" });
       server.close(4000, "room full");
       return new Response(null, { status: 101, webSocket: client });
+    }
+    // Someone new took the seat of a player who left after the last match.
+    // That result is not theirs, so start over as in a fresh room.
+    if (!returning && this.match?.phase === "finished") {
+      this.match = null;
+      this.rematchVotes = [false, false];
     }
 
     // A reload in the same tab replaces the old connection for that seat.

@@ -4,6 +4,7 @@ import {
   addAiRematchVotes,
   claimHumanSeat,
   hasHumanSeat,
+  holdsSeat,
   isSocketAlive,
   releaseDisconnected,
   restoreSeats,
@@ -18,6 +19,15 @@ describe("seats", () => {
     expect(claimHumanSeat(seats, "bob")).toBe(1);
     expect(claimHumanSeat(seats, "alice")).toBe(0);
     expect(claimHumanSeat(seats, "carol")).toBeNull();
+  });
+
+  it("tells a returning player from someone new", () => {
+    const seats: Seats = [
+      { kind: "human", playerId: "alice" },
+      { kind: "ai", bot: "simple", difficulty: "normal" },
+    ];
+    expect(holdsSeat(seats, "alice")).toBe(true);
+    expect(holdsSeat(seats, "bob")).toBe(false);
   });
 
   it("treats an AI seat as always ready", () => {
