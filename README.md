@@ -99,7 +99,7 @@ The next push to `main` applies new migrations before deploying the code that us
 | `index.html`               | The page. Vite bundles it with `src/client/`                                                 |
 | `src/client/`              | Browser client (Canvas 2D). `view.ts` turns the board so each player's home is at the bottom |
 
-The server is authoritative. Browsers only send commands (`move` a squad to a cell, `placeWall` on a cell), and the Durable Object validates them, runs the simulation and broadcasts snapshots. AI opponents produce the same commands: a seat can hold a person or an AI, and the room asks the AI for a decision at an interval set by its difficulty (`aiDecisionIntervalMs` in `src/shared/config.ts`) without pausing the match.
+The server is authoritative. Browsers only send commands (`move` a squad to a cell, `placeWall` on a cell), and the Durable Object validates them, runs the simulation and broadcasts snapshots. AI opponents produce the same commands: a seat can hold a person or an AI, and the room asks the AI for a decision once a second (`aiDecisionIntervalMs` in `src/shared/config.ts`) without pausing the match.
 
 ## Playing against the bot
 

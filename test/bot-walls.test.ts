@@ -178,7 +178,7 @@ describe("simple bot walls", () => {
           else if (command.type === "placeWall") placed++;
         }
       }
-      step(config, state, config.aiDecisionIntervalMs.normal);
+      step(config, state, config.aiDecisionIntervalMs);
     }
     expect(refused).toEqual([]);
     // Walls expire, so count what it placed rather than what still stands.

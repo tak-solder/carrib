@@ -1,8 +1,7 @@
-import type { Difficulty } from "../shared/config";
 import type { PlayerIndex } from "../shared/types";
 
 /** Who sits in a seat: a person in a browser, or an AI opponent. */
-export type Seat = { kind: "human"; playerId: string } | { kind: "ai"; bot: "simple"; difficulty: Difficulty };
+export type Seat = { kind: "human"; playerId: string } | { kind: "ai"; bot: "simple" };
 
 export type Seats = [Seat | null, Seat | null];
 

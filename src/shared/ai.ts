@@ -34,7 +34,7 @@ export class ControllerDriver {
 
   constructor(
     private readonly controller: Controller,
-    /** How often to ask, in match time. Difficulty can change this. */
+    /** How often to ask, in match time. */
     private readonly intervalMs: number,
   ) {}
 

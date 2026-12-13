@@ -147,7 +147,7 @@ export class MatchRoom extends DurableObject<unknown> {
     // Testing hook for AI seats: the first visitor to an empty room can ask
     // for a bot opponent. There is no button for it yet.
     if (params.get("opponent") === "bot" && !this.match && this.seats.every((s) => s === null)) {
-      this.seats[1] = { kind: "ai", bot: "simple", difficulty: "normal" };
+      this.seats[1] = { kind: "ai", bot: "simple" };
     }
 
     // Someone who played the last match counts as returning even after
@@ -327,10 +327,7 @@ export class MatchRoom extends DurableObject<unknown> {
     for (const slot of SLOTS) {
       const seat = this.seats[slot];
       if (seat?.kind === "ai") {
-        this.drivers.set(
-          slot,
-          new ControllerDriver(CONTROLLERS[seat.bot](), this.config.aiDecisionIntervalMs[seat.difficulty]),
-        );
+        this.drivers.set(slot, new ControllerDriver(CONTROLLERS[seat.bot](), this.config.aiDecisionIntervalMs));
       }
     }
     this.stopLoop();

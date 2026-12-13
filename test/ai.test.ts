@@ -76,7 +76,7 @@ describe("simple bot", () => {
           if (!result.ok) rejected.push({ command, result });
         }
       }
-      step(cfg, state, cfg.aiDecisionIntervalMs.normal);
+      step(cfg, state, cfg.aiDecisionIntervalMs);
     }
     expect(rejected).toEqual([]);
     expect(state.players[1].score).toBeGreaterThan(0);
