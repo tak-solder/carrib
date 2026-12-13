@@ -2,7 +2,7 @@
 
 A real-time 1v1 browser game prototype that runs on Cloudflare Workers and Durable Objects.
 
-Each player commands three squads on a grid. Squads pick up packages that appear near the center and carry them back to their home column to score. Players can also drop walls to force the other side to take the long way around. The player with more points after three minutes wins. In a match between two people, a player who alone stays disconnected for 15 seconds loses (`disconnectForfeitMs`); nothing happens while both are disconnected.
+Each player commands two squads on a grid. Squads pick up packages that appear near the center and carry them back to their home column to score. Players can also drop walls to force the other side to take the long way around. The player with more points after three minutes wins. In a match between two people, a player who alone stays disconnected for 15 seconds loses (`disconnectForfeitMs`); nothing happens while both are disconnected.
 
 This is an early prototype. Rules and numbers are still being tuned.
 
@@ -15,7 +15,7 @@ This is an early prototype. Rules and numbers are still being tuned.
 Controls (PC only):
 
 - Each player sees the board turned so that their own home is the bottom row and the opponent's is the top row.
-- `1` / `2` / `3` or click one of your squads to select it.
+- `1` / `2` or click one of your squads to select it.
 - During the countdown, click a cell of your home row to put the selected squad there. The next squad is selected after each placement.
 - Left-click a cell to send the selected squad there. Squads pick up a package when they walk over it. Hold Shift to send it onto a cell where another of your squads stands.
 - Right-click within 0.2 cells of a grid line, or press `W` and then left-click anywhere, to place a wall. The wall goes on the grid line nearest to the pointer, covers the border next to the pointer and reaches toward the pointer's half. A preview shows where it would go: outside wall mode only near a line, where right-click works.
@@ -30,7 +30,7 @@ Wall rules:
 - A wall that would split the board into separate areas is refused.
 - Each player starts with one wall and regains one every 15 seconds, up to 5 in stock.
 - A wall disappears 30 seconds after it is placed (`wall.lifetimeMs`; `null` keeps walls). It fades over its last 5 seconds but stays visible until it is gone.
-- The more of your squads stand in your home column, the faster walls come back, up to twice as fast with all three there (one every 7.5 seconds).
+- The more of your squads stand in your home column, the faster walls come back, up to twice as fast with both there (one every 7.5 seconds).
 
 ## Development
 

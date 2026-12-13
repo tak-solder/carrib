@@ -33,7 +33,8 @@ export interface GameConfig {
     regenMs: number;
     /**
      * Regen speed multiplier indexed by how many of the player's units are
-     * standing in their home zone (0, 1, 2, 3+).
+     * standing in their home zone (0, 1, 2, ...). The last entry
+     * also covers any larger count.
      */
     homeRegenMultiplier: readonly number[];
     /** How long a placed wall stays. `null` keeps walls until the match ends. */
@@ -51,13 +52,13 @@ export interface GameConfig {
 export const DEFAULT_CONFIG: GameConfig = {
   boardWidth: 11,
   boardHeight: 11,
-  unitsPerPlayer: 3,
+  unitsPerPlayer: 2,
   matchDurationMs: 180_000,
   countdownMs: 5_000,
   tickMs: 100,
   moveMsPerCell: 500,
   package: {
-    spawnIntervalMs: 4_000,
+    spawnIntervalMs: 3_000,
     maxOnBoard: 4,
     spawnRadius: 2,
     points: 1,
@@ -66,7 +67,7 @@ export const DEFAULT_CONFIG: GameConfig = {
     initialStock: 1,
     maxStock: 5,
     regenMs: 15_000,
-    homeRegenMultiplier: [1, 4 / 3, 5 / 3, 2],
+    homeRegenMultiplier: [1, 1.5, 2],
     lifetimeMs: 30_000,
   },
   aiDecisionIntervalMs: { easy: 2_000, normal: 1_000, hard: 500 },

@@ -20,10 +20,8 @@ function setup(near: Cell): MatchState {
   const spots: Record<string, Cell> = {
     "p0-u0": near,
     "p0-u1": { x: 0, y: 0 },
-    "p0-u2": { x: 0, y: 10 },
     "p1-u0": { x: 10, y: 0 },
-    "p1-u1": { x: 10, y: 1 },
-    "p1-u2": { x: 10, y: 10 },
+    "p1-u1": { x: 10, y: 10 },
   };
   for (const u of state.units) Object.assign(u, spots[u.id]);
   return state;

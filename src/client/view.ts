@@ -44,9 +44,9 @@ export function unitIndex(unitId: string): number {
 }
 
 /**
- * The number shown on a squad and used by the 1/2/3 keys. Squads start along
+ * The number shown on a squad and used by the number keys. Squads start along
  * the home row in index order, and player 1 sees that row from the other side,
- * so player 1's numbers run the other way. Both players then see 1, 2, 3 from
+ * so player 1's numbers run the other way. Both players then see 1, 2, ... from
  * left to right at the start of a match.
  */
 export function unitNumber(config: GameConfig, you: PlayerIndex, index: number): number {

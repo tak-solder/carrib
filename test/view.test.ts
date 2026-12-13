@@ -93,11 +93,13 @@ describe("board view", () => {
     expect(step1[1]!.y).toBeLessThan(step1[0]!.y);
   });
 
-  it.each(players)("numbers player %i's squads 1, 2, 3 from left to right at the start", (you) => {
-    for (const c of [config, DEFAULT_CONFIG]) {
+  it.each(players)("numbers player %i's squads 1, 2, ... from left to right at the start", (you) => {
+    for (const c of [config, DEFAULT_CONFIG, { ...DEFAULT_CONFIG, unitsPerPlayer: 3 }]) {
       const own = createMatch(c, 1).units.filter((u) => u.owner === you);
       const byScreenX = [...own].sort((a, b) => toScreenCell(c, you, a).x - toScreenCell(c, you, b).x);
-      expect(byScreenX.map((u) => unitNumber(c, you, unitIndex(u.id)))).toEqual([1, 2, 3]);
+      expect(byScreenX.map((u) => unitNumber(c, you, unitIndex(u.id)))).toEqual(
+        Array.from({ length: c.unitsPerPlayer }, (_, i) => i + 1),
+      );
     }
   });
 
