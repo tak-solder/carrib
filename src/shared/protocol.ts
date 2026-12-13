@@ -14,6 +14,11 @@ export type ServerMessage =
       rematchVotes: [boolean, boolean];
       /** Which seats an AI opponent holds. */
       bots: [boolean, boolean];
+      /**
+       * The player who alone is disconnected from a running match between two
+       * people, and how long until they lose for it. `null` otherwise.
+       */
+      disconnectForfeit: { slot: PlayerIndex; remainingMs: number } | null;
       /** `null` while waiting for the second player. */
       match: PublicMatchState | null;
     }

@@ -58,6 +58,8 @@ export interface MatchState {
   players: [PlayerState, PlayerState];
   nextPackageSpawnAtMs: number;
   winner: PlayerIndex | "draw" | null;
+  /** The player who lost by staying disconnected, or `null` if the match ran its course. */
+  forfeitedBy: PlayerIndex | null;
   rngState: number;
   nextId: number;
 }

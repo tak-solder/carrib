@@ -41,6 +41,11 @@ export interface GameConfig {
   };
   /** How often an AI opponent is asked for a decision, by difficulty. */
   aiDecisionIntervalMs: Record<Difficulty, number>;
+  /**
+   * In a match between two people, a player who alone stays disconnected
+   * this long loses. Nothing happens while both are disconnected.
+   */
+  disconnectForfeitMs: number;
 }
 
 export const DEFAULT_CONFIG: GameConfig = {
@@ -65,4 +70,5 @@ export const DEFAULT_CONFIG: GameConfig = {
     lifetimeMs: null,
   },
   aiDecisionIntervalMs: { easy: 2_000, normal: 1_000, hard: 500 },
+  disconnectForfeitMs: 15_000,
 };

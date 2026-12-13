@@ -9,6 +9,8 @@ import {
   releaseDisconnected,
   restoreSeats,
   seatsReady,
+  watchDisconnects,
+  type DisconnectWatch,
   type Seats,
 } from "../src/worker/seats";
 
@@ -95,5 +97,67 @@ describe("isSocketAlive", () => {
     expect(isSocketAlive(true, 1_000, 40_000, 45_000)).toBe(true);
     expect(isSocketAlive(true, 1_000, 47_000, 45_000)).toBe(false);
     expect(isSocketAlive(false, 40_000, 40_000, 45_000)).toBe(false);
+  });
+});
+
+describe("watchDisconnects", () => {
+  const people: Seats = [
+    { kind: "human", playerId: "alice" },
+    { kind: "human", playerId: "bob" },
+  ];
+  const LIMIT = 15_000;
+  /** Feeds `watchDisconnects` one moment at a time, keeping its watch. */
+  const watcher = (seats: Seats) => {
+    let watch: DisconnectWatch | null = null;
+    return (nowMs: number, connected: [boolean, boolean]) => {
+      const result = watchDisconnects(seats, watch, (slot) => connected[slot], nowMs, LIMIT);
+      watch = result.watch;
+      return result.loser;
+    };
+  };
+
+  it("makes the one person who stays away for the limit lose", () => {
+    const at = watcher(people);
+    expect(at(0, [true, true])).toBeNull();
+    expect(at(1_000, [true, false])).toBeNull();
+    expect(at(15_999, [true, false])).toBeNull();
+    expect(at(16_000, [true, false])).toBe(1);
+  });
+
+  it("starts the time again when they come back", () => {
+    const at = watcher(people);
+    at(0, [false, true]);
+    at(10_000, [true, true]);
+    expect(at(11_000, [false, true])).toBeNull();
+    expect(at(25_000, [false, true])).toBeNull();
+    expect(at(26_000, [false, true])).toBe(0);
+  });
+
+  it("does nothing while both are gone, and starts again when one returns", () => {
+    const at = watcher(people);
+    at(0, [true, false]);
+    expect(at(5_000, [false, false])).toBeNull();
+    expect(at(30_000, [false, false])).toBeNull();
+    // Alice is back: Bob is now the only one gone, from this moment on.
+    expect(at(31_000, [true, false])).toBeNull();
+    expect(at(45_999, [true, false])).toBeNull();
+    expect(at(46_000, [true, false])).toBe(1);
+  });
+
+  it("starts again when the other person is the one gone", () => {
+    const at = watcher(people);
+    at(0, [true, false]);
+    expect(at(10_000, [false, true])).toBeNull();
+    expect(at(20_000, [false, true])).toBeNull();
+    expect(at(25_000, [false, true])).toBe(0);
+  });
+
+  it("never applies to a match against an AI", () => {
+    const at = watcher([
+      { kind: "human", playerId: "alice" },
+      { kind: "ai", bot: "simple", difficulty: "normal" },
+    ]);
+    at(0, [false, true]);
+    expect(at(60_000, [false, true])).toBeNull();
   });
 });

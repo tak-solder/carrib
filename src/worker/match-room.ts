@@ -2,7 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { ControllerDriver, type Controller, type Observation } from "../shared/ai";
 import { createSimpleBot } from "../shared/bots/simple";
 import { DEFAULT_CONFIG, type GameConfig } from "../shared/config";
-import { applyCommand, createMatch, step, toPublicState } from "../shared/game";
+import { applyCommand, createMatch, forfeit, step, toPublicState } from "../shared/game";
 import {
   HEARTBEAT_PING,
   HEARTBEAT_PONG,
@@ -12,7 +12,7 @@ import {
 } from "../shared/protocol";
 import type { MatchState, PlayerIndex } from "../shared/types";
 import { RateLimiter } from "./rate-limit";
-import { statePayloads } from "./state-message";
+import { statePayloads, type RoomStatus } from "./state-message";
 import {
   SLOTS,
   addAiRematchVotes,
@@ -23,6 +23,8 @@ import {
   releaseDisconnected,
   restoreSeats,
   seatsReady,
+  watchDisconnects,
+  type DisconnectWatch,
   type Seat,
   type Seats,
 } from "./seats";
@@ -39,7 +41,12 @@ interface SavedRoom {
   rematchVotes: [boolean, boolean];
   /** Only a finished match is saved; a running one keeps the room awake. */
   match: MatchState | null;
+  /** Who played that match. Missing in rooms saved before this was added. */
+  matchPlayers?: MatchPlayers;
 }
+
+/** The player id of the person in each seat when the match started. */
+type MatchPlayers = [string | null, string | null];
 
 const STORAGE_KEY = "room";
 /** Clients ping every 15 s; a socket silent for this long is treated as gone. */
@@ -77,6 +84,10 @@ export class MatchRoom extends DurableObject<unknown> {
   private readonly gone = new WeakSet<WebSocket>();
   /** When the last person left a running match, or `null`. */
   private emptySinceMs: number | null = null;
+  /** Who played the current or last match, so they can come back to see its result. */
+  private matchPlayers: MatchPlayers = [null, null];
+  /** The one person gone from a running match between two people, or `null`. */
+  private disconnectWatch: DisconnectWatch | null = null;
 
   constructor(ctx: DurableObjectState, env: unknown) {
     super(ctx, env);
@@ -88,6 +99,7 @@ export class MatchRoom extends DurableObject<unknown> {
         this.seats = saved.seats;
         this.rematchVotes = saved.rematchVotes;
         this.match = saved.match?.phase === "finished" ? saved.match : null;
+        this.matchPlayers = saved.matchPlayers ?? [null, null];
       }
       // Sockets that survived hibernation are the most reliable record of who is here.
       for (const ws of this.ctx.getWebSockets()) {
@@ -126,7 +138,9 @@ export class MatchRoom extends DurableObject<unknown> {
       this.seats[1] = { kind: "ai", bot: "simple", difficulty: "normal" };
     }
 
-    const returning = holdsSeat(this.seats, playerId);
+    // Someone who played the last match counts as returning even after
+    // losing their seat, for example after losing by staying disconnected.
+    const returning = holdsSeat(this.seats, playerId) || this.matchPlayers.includes(playerId);
     const slot = claimHumanSeat(this.seats, playerId);
     if (slot === null) {
       this.send(server, { type: "room_full" });
@@ -137,6 +151,7 @@ export class MatchRoom extends DurableObject<unknown> {
     // That result is not theirs, so start over as in a fresh room.
     if (!returning && this.match?.phase === "finished") {
       this.match = null;
+      this.matchPlayers = [null, null];
       this.rematchVotes = [false, false];
     }
 
@@ -259,6 +274,8 @@ export class MatchRoom extends DurableObject<unknown> {
     this.seats = [null, null];
     this.rematchVotes = [false, false];
     this.emptySinceMs = null;
+    this.disconnectWatch = null;
+    this.matchPlayers = [null, null];
     this.resetDrivers();
     await this.ctx.storage.deleteAll();
   }
@@ -288,6 +305,10 @@ export class MatchRoom extends DurableObject<unknown> {
 
   private startMatch(): void {
     this.match = createMatch(this.config, (Math.random() * 2 ** 32) | 0);
+    this.matchPlayers = SLOTS.map((slot) => {
+      const seat = this.seats[slot];
+      return seat?.kind === "human" ? seat.playerId : null;
+    }) as MatchPlayers;
     this.rematchVotes = [false, false];
     this.resetDrivers();
     for (const slot of SLOTS) {
@@ -302,6 +323,7 @@ export class MatchRoom extends DurableObject<unknown> {
     this.stopLoop();
     this.lastTickAt = Date.now();
     this.emptySinceMs = null;
+    this.disconnectWatch = null;
     this.loop = setInterval(() => {
       this.tick().catch((error: unknown) => console.error("tick failed", error));
     }, this.config.tickMs);
@@ -333,6 +355,7 @@ export class MatchRoom extends DurableObject<unknown> {
         return;
       }
     }
+    this.checkDisconnectForfeit(match, now);
     this.broadcast();
     if (match.phase === "finished") {
       this.stopLoop();
@@ -341,6 +364,26 @@ export class MatchRoom extends DurableObject<unknown> {
       addAiRematchVotes(this.seats, this.rematchVotes);
       await this.save();
       this.broadcast();
+    }
+  }
+
+  /** A person who alone stayed away from a running match too long loses it. */
+  private checkDisconnectForfeit(match: MatchState, now: number): void {
+    if (match.phase === "finished") {
+      this.disconnectWatch = null;
+      return;
+    }
+    const { watch, loser } = watchDisconnects(
+      this.seats,
+      this.disconnectWatch,
+      (slot) => this.isConnected(slot),
+      now,
+      this.config.disconnectForfeitMs,
+    );
+    this.disconnectWatch = watch;
+    if (loser !== null) {
+      forfeit(match, loser);
+      this.disconnectWatch = null;
     }
   }
 
@@ -408,6 +451,7 @@ export class MatchRoom extends DurableObject<unknown> {
       seats: this.seats,
       rematchVotes: this.rematchVotes,
       match: this.match?.phase === "finished" ? this.match : null,
+      matchPlayers: this.matchPlayers,
     };
     await this.ctx.storage.put(STORAGE_KEY, saved);
   }
@@ -418,6 +462,7 @@ export class MatchRoom extends DurableObject<unknown> {
         connected: [this.isConnected(0, exclude), this.isConnected(1, exclude)],
         rematchVotes: this.rematchVotes,
         bots: [this.seats[0]?.kind === "ai", this.seats[1]?.kind === "ai"],
+        disconnectForfeit: this.disconnectForfeitStatus(),
       },
       this.match,
     );
@@ -431,6 +476,13 @@ export class MatchRoom extends DurableObject<unknown> {
         // The socket is closing; its close handler will clean up.
       }
     }
+  }
+
+  private disconnectForfeitStatus(): RoomStatus["disconnectForfeit"] {
+    const watch = this.disconnectWatch;
+    if (!watch || !this.isRunning()) return null;
+    const remainingMs = Math.max(0, this.config.disconnectForfeitMs - (Date.now() - watch.sinceMs));
+    return { slot: watch.slot, remainingMs };
   }
 
   private send(ws: WebSocket, message: ServerMessage): void {

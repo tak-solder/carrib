@@ -70,6 +70,7 @@ export function createMatch(config: GameConfig, seed: number): MatchState {
     players: [startingPlayer(config), startingPlayer(config)],
     nextPackageSpawnAtMs: 0,
     winner: null,
+    forfeitedBy: null,
     rngState: seed | 0,
     nextId: 0,
   };
@@ -325,15 +326,32 @@ function spawnPackages(config: GameConfig, state: MatchState): void {
   }
 }
 
-function finish(state: MatchState): void {
-  state.phase = "finished";
-  const [a, b] = state.players;
-  state.winner = a.score === b.score ? "draw" : a.score > b.score ? 0 : 1;
+function stopUnits(state: MatchState): void {
   for (const unit of state.units) {
     unit.target = null;
     unit.path = [];
     unit.progressMs = 0;
   }
+}
+
+function finish(state: MatchState): void {
+  state.phase = "finished";
+  const [a, b] = state.players;
+  state.winner = a.score === b.score ? "draw" : a.score > b.score ? 0 : 1;
+  stopUnits(state);
+}
+
+/**
+ * Ends a match that has not finished yet: `loser` loses whatever the score,
+ * for example because they stayed disconnected. Mutates `state`.
+ */
+export function forfeit(state: MatchState, loser: PlayerIndex): void {
+  if (state.phase === "finished") return;
+  state.phase = "finished";
+  state.countdownRemainingMs = 0;
+  state.winner = loser === 0 ? 1 : 0;
+  state.forfeitedBy = loser;
+  stopUnits(state);
 }
 
 /** Advances the simulation by `dtMs` milliseconds. Mutates `state`. */

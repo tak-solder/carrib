@@ -96,3 +96,32 @@ export function restoreSeats(
 export function isSocketAlive(open: boolean, lastHeardMs: number, nowMs: number, timeoutMs: number): boolean {
   return open && nowMs - lastHeardMs <= timeoutMs;
 }
+
+/** The one person disconnected from a running match, and since when. */
+export interface DisconnectWatch {
+  slot: PlayerIndex;
+  sinceMs: number;
+}
+
+/**
+ * Watches a running match between two people for a player who alone is
+ * disconnected. The time starts again whenever that changes: when they come
+ * back, when the other person leaves too, or when the other one is the one
+ * gone. `loser` is set once the same player has been the only one gone for
+ * `limitMs`. Matches with an AI seat, and moments when both people are gone,
+ * never produce a loser.
+ */
+export function watchDisconnects(
+  seats: Seats,
+  previous: DisconnectWatch | null,
+  isConnected: (slot: PlayerIndex) => boolean,
+  nowMs: number,
+  limitMs: number,
+): { watch: DisconnectWatch | null; loser: PlayerIndex | null } {
+  if (!SLOTS.every((slot) => seats[slot]?.kind === "human")) return { watch: null, loser: null };
+  const gone = SLOTS.filter((slot) => !isConnected(slot));
+  if (gone.length !== 1) return { watch: null, loser: null };
+  const slot = gone[0]!;
+  const sinceMs = previous?.slot === slot ? previous.sinceMs : nowMs;
+  return { watch: { slot, sinceMs }, loser: nowMs - sinceMs >= limitMs ? slot : null };
+}
