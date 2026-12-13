@@ -63,27 +63,57 @@ export function fromScreenPoint(config: GameConfig, you: PlayerIndex, point: Cel
   return you === 0 ? { x: config.boardWidth - point.y, y: point.x } : { x: point.y, y: config.boardHeight - point.x };
 }
 
+/** How near a grid line, in cells, the pointer is taken to be pointing at a border. */
+export const BORDER_REACH = 0.2;
+
 /**
- * The wall a pointer at `point` (screen, cell units) would place. It is
- * centered on the grid point nearest to the pointer that walls can be centered
- * on, and runs along the grid line the pointer is closer to. Returns `null`
- * off the board.
+ * The inner grid line nearest to a screen point: whether it is a vertical
+ * line (`x = at`) or a horizontal one (`y = at`), and how far away it is.
+ * Lines on the edge of the board are left out, since no wall goes there.
+ */
+function nearestInnerLine(
+  cols: number,
+  rows: number,
+  point: Cell,
+): { vertical: boolean; at: number; distance: number } {
+  const x = Math.min(Math.max(Math.round(point.x), 1), cols - 1);
+  const y = Math.min(Math.max(Math.round(point.y), 1), rows - 1);
+  const dx = Math.abs(point.x - x);
+  const dy = Math.abs(point.y - y);
+  return dx <= dy ? { vertical: true, at: x, distance: dx } : { vertical: false, at: y, distance: dy };
+}
+
+/** Whether a screen point is close enough to a border that walls can go on to show a wall there. */
+export function nearBorder(config: GameConfig, point: Cell): boolean {
+  const { cols, rows } = screenSize(config);
+  if (point.x < 0 || point.y < 0 || point.x > cols || point.y > rows) return false;
+  return nearestInnerLine(cols, rows, point).distance <= BORDER_REACH;
+}
+
+/**
+ * The wall a pointer at `point` (screen, cell units) would place. It goes on
+ * the inner grid line nearest to the pointer and always covers the one-cell
+ * border next to the pointer. From there it reaches one more cell toward the
+ * half of that border the pointer is in, or the other way at the board's
+ * edge. Returns `null` off the board.
  */
 export function wallAtScreenPoint(config: GameConfig, you: PlayerIndex, point: Cell): WallPlacement | null {
   const { cols, rows } = screenSize(config);
   if (point.x < 0 || point.y < 0 || point.x > cols || point.y > rows) return null;
-  const cx = Math.min(Math.max(Math.round(point.x), 1), cols - 1);
-  const cy = Math.min(Math.max(Math.round(point.y), 1), rows - 1);
-  // Farther off the horizontal line than off the vertical one: along the vertical line.
-  const vertical = Math.abs(point.y - cy) > Math.abs(point.x - cx);
-  const [a, b] = vertical
+  const line = nearestInnerLine(cols, rows, point);
+  // Position along the line, and how many cells long the line is.
+  const along = line.vertical ? point.y : point.x;
+  const length = line.vertical ? rows : cols;
+  const cell = Math.min(Math.floor(along), length - 1);
+  const start = Math.min(Math.max(along - cell >= 0.5 ? cell : cell - 1, 0), length - 2);
+  const [a, b] = line.vertical
     ? [
-        { x: cx, y: cy - 1 },
-        { x: cx, y: cy + 1 },
+        { x: line.at, y: start },
+        { x: line.at, y: start + 2 },
       ]
     : [
-        { x: cx - 1, y: cy },
-        { x: cx + 1, y: cy },
+        { x: start, y: line.at },
+        { x: start + 2, y: line.at },
       ];
   return wallFromSegment(fromScreenPoint(config, you, a), fromScreenPoint(config, you, b));
 }
@@ -92,10 +122,18 @@ export function wallAtScreenPoint(config: GameConfig, you: PlayerIndex, point: C
 export const WALL_FADE_MS = 5_000;
 
 /**
+ * A fading wall stops at this opacity, so it still reads as a wall, and not as
+ * the preview of one, until it is gone.
+ */
+export const WALL_MIN_OPACITY = 0.3;
+
+/**
  * How opaque to draw a wall at match time `nowMs`: fully opaque until
- * `WALL_FADE_MS` before it disappears, then fading evenly to nothing.
+ * `WALL_FADE_MS` before it disappears, then fading evenly down to
+ * `WALL_MIN_OPACITY`, which it reaches as it disappears.
  */
 export function wallOpacity(wall: Wall, nowMs: number): number {
   if (wall.expiresAtMs === null) return 1;
-  return Math.min(Math.max((wall.expiresAtMs - nowMs) / WALL_FADE_MS, 0), 1);
+  const left = Math.min(Math.max((wall.expiresAtMs - nowMs) / WALL_FADE_MS, 0), 1);
+  return WALL_MIN_OPACITY + (1 - WALL_MIN_OPACITY) * left;
 }

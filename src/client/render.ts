@@ -6,6 +6,8 @@ import { screenSize, toScreenCell, toScreenPoint, unitIndex, unitNumber, wallOpa
 
 export const CELL_SIZE = 48;
 const WALL_WIDTH = 7;
+/** Each end of a wall is drawn this many pixels short, so walls end to end show a gap. */
+const WALL_END_INSET = 7;
 
 const COLORS = {
   grid: "#d4d4d8",
@@ -104,15 +106,18 @@ export function render(ctx: CanvasRenderingContext2D, view: RenderView): void {
     fillCell(view.hover);
   }
 
-  /** Draws a wall as a thick line on the borders it closes. */
+  /** Draws a wall as a thick line on the borders it closes, a little short at both ends. */
   const strokeWall = (wall: WallPlacement, color: string, width: number) => {
     const [a, b] = wallSegment(wall).map(at) as [Cell, Cell];
+    const length = Math.hypot(b.x - a.x, b.y - a.y);
+    const ux = (b.x - a.x) / length;
+    const uy = (b.y - a.y) / length;
     ctx.strokeStyle = color;
     ctx.lineWidth = width;
     ctx.lineCap = "round";
     ctx.beginPath();
-    ctx.moveTo(a.x, a.y);
-    ctx.lineTo(b.x, b.y);
+    ctx.moveTo(a.x + ux * WALL_END_INSET, a.y + uy * WALL_END_INSET);
+    ctx.lineTo(b.x - ux * WALL_END_INSET, b.y - uy * WALL_END_INSET);
     ctx.stroke();
     ctx.lineCap = "butt";
   };
@@ -149,7 +154,8 @@ export function render(ctx: CanvasRenderingContext2D, view: RenderView): void {
   ctx.globalAlpha = 1;
 
   // Where a wall would go. Right-click places one without wall mode, so show
-  // it faintly outside wall mode too, but only where it can go.
+  // it faintly outside wall mode too, but only where it can go and only with
+  // the pointer near a border (main.ts leaves wallHover empty otherwise).
   if (view.wallHover && match.phase === "playing") {
     const { wall, ok } = view.wallHover;
     if (view.wallMode) strokeWall(wall, ok ? COLORS.wallPreview : COLORS.wallRefused, WALL_WIDTH);

@@ -9,7 +9,15 @@ import {
 } from "../shared/protocol";
 import type { Cell, Command, CommandRejection, PlayerIndex, PublicMatchState, WallPlacement } from "../shared/types";
 import { CELL_SIZE, render } from "./render";
-import { fromScreenCell, screenSize, unitIndex, unitIndexForNumber, unitNumber, wallAtScreenPoint } from "./view";
+import {
+  fromScreenCell,
+  nearBorder,
+  screenSize,
+  unitIndex,
+  unitIndexForNumber,
+  unitNumber,
+  wallAtScreenPoint,
+} from "./view";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -402,7 +410,10 @@ function startGame(room: string, playerId: string): void {
     }
     if (config && match && you !== null) {
       const selected = ownUnits()[selectedIndex];
-      const wall = match.phase === "playing" ? wallAtPoint(pointer) : null;
+      // Outside wall mode, show a wall only with the pointer near a border, so
+      // a click in the middle of a cell does not look like it places one.
+      const showWall = match.phase === "playing" && pointer !== null && (wallMode || nearBorder(config, pointer));
+      const wall = showWall ? wallAtPoint(pointer) : null;
       render(ctx, {
         config,
         match,

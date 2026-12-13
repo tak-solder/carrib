@@ -8,7 +8,9 @@ import {
   unitIndex,
   unitIndexForNumber,
   unitNumber,
+  nearBorder,
   WALL_FADE_MS,
+  WALL_MIN_OPACITY,
   wallAtScreenPoint,
   wallOpacity,
 } from "../src/client/view";
@@ -146,6 +148,57 @@ describe("picking a wall with the pointer", () => {
     }
   });
 
+  it.each(players)(
+    "covers the one-cell border next to the pointer and reaches toward its half, for player %i",
+    (you) => {
+      const { cols, rows } = screenSize(config);
+      const covers = (wall: WallPlacement, a: Cell, b: Cell) => {
+        const [p, q] = wallSegment(wall).map((point) => toScreenPoint(config, you, point)) as [Cell, Cell];
+        const inside = (c: Cell) =>
+          c.x >= Math.min(p.x, q.x) &&
+          c.x <= Math.max(p.x, q.x) &&
+          c.y >= Math.min(p.y, q.y) &&
+          c.y <= Math.max(p.y, q.y);
+        return inside(a) && inside(b);
+      };
+      for (let line = 1; line < cols; line++) {
+        for (let cell = 0; cell < rows; cell++) {
+          for (const t of [0.2, 0.4, 0.5, 0.6, 0.8]) {
+            for (const off of [-0.15, 0, 0.15]) {
+              const wall = wallAtScreenPoint(config, you, { x: line + off, y: cell + t })!;
+              expect(covers(wall, { x: line, y: cell }, { x: line, y: cell + 1 })).toBe(true);
+              // Toward the pointer's half, or the other way where the board ends.
+              const toward = t >= 0.5 ? (cell + 1 < rows ? cell + 2 : cell - 1) : cell > 0 ? cell - 1 : cell + 2;
+              expect(
+                covers(wall, { x: line, y: Math.min(cell, toward) }, { x: line, y: Math.max(cell + 1, toward) }),
+              ).toBe(true);
+            }
+          }
+        }
+      }
+      for (let line = 1; line < rows; line++) {
+        for (let cell = 0; cell < cols; cell++) {
+          for (const t of [0.3, 0.5, 0.7]) {
+            const wall = wallAtScreenPoint(config, you, { x: cell + t, y: line + 0.1 })!;
+            expect(covers(wall, { x: cell, y: line }, { x: cell + 1, y: line })).toBe(true);
+          }
+        }
+      }
+    },
+  );
+
+  it("only counts the pointer as near a border within 0.2 cells of an inner grid line", () => {
+    const { cols, rows } = screenSize(config);
+    expect(nearBorder(config, { x: 2.5, y: 2.5 })).toBe(false);
+    expect(nearBorder(config, { x: 2.75, y: 2.5 })).toBe(false);
+    expect(nearBorder(config, { x: 2.85, y: 2.5 })).toBe(true);
+    expect(nearBorder(config, { x: 2.5, y: 3.1 })).toBe(true);
+    // The board's own edge is not a border walls go on.
+    expect(nearBorder(config, { x: 0.05, y: 2.5 })).toBe(false);
+    expect(nearBorder(config, { x: cols - 0.05, y: 2.5 })).toBe(false);
+    expect(nearBorder(config, { x: 2.5, y: rows + 1 })).toBe(false);
+  });
+
   it("keeps walls on the board when pointing at its edge", () => {
     const { cols, rows } = screenSize(config);
     for (const you of players) {
@@ -164,21 +217,30 @@ describe("picking a wall with the pointer", () => {
   });
 });
 
+const fadingWall = (expiresAtMs: number | null): Wall => ({
+  x: 1,
+  y: 1,
+  orientation: "vertical",
+  owner: 0,
+  expiresAtMs,
+});
+
 describe("fading walls", () => {
-  const wall = (expiresAtMs: number | null): Wall => ({ x: 1, y: 1, orientation: "vertical", owner: 0, expiresAtMs });
+  const wall = fadingWall;
 
   it("draws walls that stay fully opaque", () => {
     expect(wallOpacity(wall(null), 999_999)).toBe(1);
   });
 
-  it("starts fading 5 seconds before a wall disappears and is gone when it does", () => {
+  it("starts fading 5 seconds before a wall disappears and stops at 0.3", () => {
     const w = wall(30_000);
     expect(WALL_FADE_MS).toBe(5_000);
+    expect(WALL_MIN_OPACITY).toBe(0.3);
     expect(wallOpacity(w, 0)).toBe(1);
     expect(wallOpacity(w, 25_000)).toBe(1);
-    expect(wallOpacity(w, 27_500)).toBeCloseTo(0.5);
-    expect(wallOpacity(w, 29_000)).toBeCloseTo(0.2);
-    expect(wallOpacity(w, 30_000)).toBe(0);
-    expect(wallOpacity(w, 31_000)).toBe(0);
+    expect(wallOpacity(w, 27_500)).toBeCloseTo(0.65);
+    expect(wallOpacity(w, 29_000)).toBeCloseTo(0.44);
+    expect(wallOpacity(w, 30_000)).toBeCloseTo(0.3);
+    expect(wallOpacity(w, 31_000)).toBeCloseTo(0.3);
   });
 });
