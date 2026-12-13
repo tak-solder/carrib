@@ -8,11 +8,13 @@ import {
   unitIndex,
   unitIndexForNumber,
   unitNumber,
+  WALL_FADE_MS,
   wallAtScreenPoint,
+  wallOpacity,
 } from "../src/client/view";
 import { DEFAULT_CONFIG, type GameConfig } from "../src/shared/config";
 import { createMatch, homeColumn } from "../src/shared/game";
-import type { Cell, PlayerIndex, WallPlacement } from "../src/shared/types";
+import type { Cell, PlayerIndex, Wall, WallPlacement } from "../src/shared/types";
 import { wallInBounds, wallSegment } from "../src/shared/walls";
 
 // A board that is not square, so mixed-up width and height show up.
@@ -159,5 +161,24 @@ describe("picking a wall with the pointer", () => {
       expect(wallAtScreenPoint(config, you, { x: -0.5, y: 2 })).toBeNull();
       expect(wallAtScreenPoint(config, you, { x: 2, y: rows + 0.5 })).toBeNull();
     }
+  });
+});
+
+describe("fading walls", () => {
+  const wall = (expiresAtMs: number | null): Wall => ({ x: 1, y: 1, orientation: "vertical", owner: 0, expiresAtMs });
+
+  it("draws walls that stay fully opaque", () => {
+    expect(wallOpacity(wall(null), 999_999)).toBe(1);
+  });
+
+  it("starts fading 5 seconds before a wall disappears and is gone when it does", () => {
+    const w = wall(30_000);
+    expect(WALL_FADE_MS).toBe(5_000);
+    expect(wallOpacity(w, 0)).toBe(1);
+    expect(wallOpacity(w, 25_000)).toBe(1);
+    expect(wallOpacity(w, 27_500)).toBeCloseTo(0.5);
+    expect(wallOpacity(w, 29_000)).toBeCloseTo(0.2);
+    expect(wallOpacity(w, 30_000)).toBe(0);
+    expect(wallOpacity(w, 31_000)).toBe(0);
   });
 });

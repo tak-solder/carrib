@@ -2,7 +2,7 @@ import type { GameConfig } from "../shared/config";
 import { homeColumn } from "../shared/game";
 import type { Cell, PlayerIndex, PublicMatchState, Unit, WallPlacement } from "../shared/types";
 import { wallSegment } from "../shared/walls";
-import { screenSize, toScreenCell, toScreenPoint, unitIndex, unitNumber } from "./view";
+import { screenSize, toScreenCell, toScreenPoint, unitIndex, unitNumber, wallOpacity } from "./view";
 
 export const CELL_SIZE = 48;
 const WALL_WIDTH = 7;
@@ -140,7 +140,13 @@ export function render(ctx: CanvasRenderingContext2D, view: RenderView): void {
   }
   ctx.setLineDash([]);
 
-  for (const wall of match.walls) strokeWall(wall, COLORS.wall[wall.owner], WALL_WIDTH);
+  // Match time now, moving on between snapshots like the units do.
+  const nowMs = match.elapsedMs + animate;
+  for (const wall of match.walls) {
+    ctx.globalAlpha = wallOpacity(wall, nowMs);
+    strokeWall(wall, COLORS.wall[wall.owner], WALL_WIDTH);
+  }
+  ctx.globalAlpha = 1;
 
   // Where a wall would go. Right-click places one without wall mode, so show
   // it faintly outside wall mode too, but only where it can go.

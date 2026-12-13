@@ -1,5 +1,5 @@
 import type { GameConfig } from "../shared/config";
-import type { Cell, PlayerIndex, WallPlacement } from "../shared/types";
+import type { Cell, PlayerIndex, Wall, WallPlacement } from "../shared/types";
 import { wallFromSegment } from "../shared/walls";
 
 /**
@@ -86,4 +86,16 @@ export function wallAtScreenPoint(config: GameConfig, you: PlayerIndex, point: C
         { x: cx + 1, y: cy },
       ];
   return wallFromSegment(fromScreenPoint(config, you, a), fromScreenPoint(config, you, b));
+}
+
+/** Walls fade out over the last this many milliseconds before they disappear. */
+export const WALL_FADE_MS = 5_000;
+
+/**
+ * How opaque to draw a wall at match time `nowMs`: fully opaque until
+ * `WALL_FADE_MS` before it disappears, then fading evenly to nothing.
+ */
+export function wallOpacity(wall: Wall, nowMs: number): number {
+  if (wall.expiresAtMs === null) return 1;
+  return Math.min(Math.max((wall.expiresAtMs - nowMs) / WALL_FADE_MS, 0), 1);
 }
