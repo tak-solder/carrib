@@ -18,15 +18,19 @@ Controls (PC only):
 - `1` / `2` / `3` or click one of your squads to select it.
 - During the countdown, click a cell of your home row to put the selected squad there. The next squad is selected after each placement.
 - Left-click a cell to send the selected squad there. Squads pick up a package when they walk over it. Hold Shift to send it onto a cell where another of your squads stands.
-- Right-click a cell, or press `W` and then left-click, to place a wall.
+- Right-click within 0.2 cells of a grid line, or press `W` and then left-click anywhere, to place a wall. The wall goes on the grid line nearest to the pointer, covers the border next to the pointer and reaches toward the pointer's half. A preview shows where it would go: outside wall mode only near a line, where right-click works.
 - Deliver a package to your home row to score. With a carrying squad selected, clicking any of your home cells sends it there, even one where another squad stands.
 
 Wall rules:
 
-- Each player regains one wall every 10 seconds, up to 5 in stock.
-- The more of your squads stand in your home column, the faster walls come back.
-- Walls cannot go on home columns or on cells with a squad or package.
+- Walls lie on the borders between cells and are two cells long, as in Quoridor. Squads cannot cross them.
+- Walls cannot overlap or cross each other. They may touch end to end or meet in a T.
+- Walls cannot run along a home row, so a squad can always walk along its home. A wall between a home row and the row next to it is fine.
+- A wall cannot close the border a squad is crossing at that moment. Squads and packages on the cells next to a wall do not matter.
 - A wall that would split the board into separate areas is refused.
+- Each player starts with one wall and regains one every 15 seconds, up to 5 in stock.
+- A wall disappears 30 seconds after it is placed (`wall.lifetimeMs`; `null` keeps walls). It fades over its last 5 seconds but stays visible until it is gone.
+- The more of your squads stand in your home column, the faster walls come back, up to twice as fast with all three there (one every 7.5 seconds).
 
 ## Development
 

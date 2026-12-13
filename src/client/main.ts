@@ -1,5 +1,5 @@
 import type { GameConfig } from "../shared/config";
-import { isHomeCell } from "../shared/game";
+import { canPlaceWall, isHomeCell } from "../shared/game";
 import {
   HEARTBEAT_PING,
   HEARTBEAT_PONG,
@@ -7,9 +7,18 @@ import {
   type ClientMessage,
   type ServerMessage,
 } from "../shared/protocol";
-import type { Cell, Command, CommandRejection, PlayerIndex, PublicMatchState } from "../shared/types";
+import type { Cell, Command, CommandRejection, PlayerIndex, PublicMatchState, WallPlacement } from "../shared/types";
 import { CELL_SIZE, render } from "./render";
-import { fromScreenCell, screenSize, unitIndex, unitIndexForNumber, unitNumber } from "./view";
+import {
+  fromScreenCell,
+  nearBorder,
+  rightClickWall,
+  screenSize,
+  unitIndex,
+  unitIndexForNumber,
+  unitNumber,
+  wallAtScreenPoint,
+} from "./view";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -20,9 +29,10 @@ const REJECTION_TEXT: Record<CommandRejection | "bad_message" | "rate_limited", 
   unknown_unit: "その小隊はいません",
   not_your_unit: "相手の小隊は動かせません",
   out_of_bounds: "盤の外です",
-  blocked: "壁があります",
-  occupied: "小隊か荷物がいるマスには置けません",
-  home_zone: "陣地には壁を置けません",
+  blocked: "ほかの壁と重なるか交差します",
+  occupied: "ほかの小隊がいるマスには置けません",
+  unit_crossing: "小隊が通っている途中の境界には置けません",
+  home_zone: "陣地の列の中には壁を置けません",
   no_stock: "壁のストックがありません",
   would_split_board: "盤を分断する置き方はできません",
   bad_message: "不正な操作です",
@@ -132,12 +142,11 @@ function startGame(room: string, playerId: string): void {
   let snapshotAt = performance.now();
   let selectedIndex = 0;
   let wallMode = false;
-  let hover: Cell | null = null;
+  /** The pointer on the board, as a screen point in cell units. */
+  let pointer: Cell | null = null;
   let notice: { text: string; until: number } | null = null;
   /** Fatal message shown instead of the normal status. */
   let stopped: string | null = null;
-  /** Last `targetBlockedAtMs` seen per unit, to notice new stops. */
-  const seenBlocks = new Map<string, number | null>();
 
   const showNotice = (text: string) => {
     notice = { text, until: performance.now() + 2000 };
@@ -168,18 +177,6 @@ function startGame(room: string, playerId: string): void {
   const sendCommand = (command: Command) => send({ type: "command", command });
 
   const onState = (next: PublicMatchState | null) => {
-    if (next && you !== null) {
-      for (const unit of next.units) {
-        if (unit.owner !== you) continue;
-        const before = seenBlocks.get(unit.id);
-        if (before !== undefined && unit.targetBlockedAtMs !== null && unit.targetBlockedAtMs !== before) {
-          showNotice("目的地に壁が置かれたので止まりました");
-        }
-        seenBlocks.set(unit.id, unit.targetBlockedAtMs);
-      }
-    } else {
-      seenBlocks.clear();
-    }
     match = next;
   };
 
@@ -257,35 +254,51 @@ function startGame(room: string, playerId: string): void {
 
   const ownUnits = () => (match && you !== null ? match.units.filter((u) => u.owner === you) : []);
 
-  /** The board cell under the mouse. The board is turned on screen, see view.ts. */
-  const cellAt = (event: MouseEvent): Cell | null => {
-    if (!config || you === null) return null;
+  /** The mouse as a screen point in cell units. */
+  const pointAt = (event: MouseEvent): Cell | null => {
+    if (!config) return null;
     const { cols, rows } = screenSize(config);
     const rect = canvas.getBoundingClientRect();
-    const x = Math.floor(((event.clientX - rect.left) / rect.width) * cols);
-    const y = Math.floor(((event.clientY - rect.top) / rect.height) * rows);
-    return fromScreenCell(config, you, { x, y });
+    return {
+      x: ((event.clientX - rect.left) / rect.width) * cols,
+      y: ((event.clientY - rect.top) / rect.height) * rows,
+    };
+  };
+
+  /** The board cell at a screen point. The board is turned on screen, see view.ts. */
+  const cellAtPoint = (point: Cell | null): Cell | null =>
+    point && config && you !== null
+      ? fromScreenCell(config, you, { x: Math.floor(point.x), y: Math.floor(point.y) })
+      : null;
+
+  /** The wall a click at a screen point would place, on the borders nearest to it. */
+  const wallAtPoint = (point: Cell | null): WallPlacement | null =>
+    point && config && you !== null ? wallAtScreenPoint(config, you, point) : null;
+
+  const placeWall = (wall: WallPlacement | null) => {
+    if (wall) sendCommand({ type: "placeWall", at: { x: wall.x, y: wall.y }, orientation: wall.orientation });
   };
 
   canvas.addEventListener("mousemove", (event) => {
-    hover = cellAt(event);
+    pointer = pointAt(event);
   });
   canvas.addEventListener("mouseleave", () => {
-    hover = null;
+    pointer = null;
   });
   canvas.addEventListener("contextmenu", (event) => {
     event.preventDefault();
-    const cell = cellAt(event);
-    if (cell) sendCommand({ type: "placeWall", at: cell });
+    // Only near a border, where the preview shows; wall mode places anywhere.
+    const point = pointAt(event);
+    if (point && config && you !== null) placeWall(rightClickWall(config, you, point));
   });
   canvas.addEventListener("click", (event) => {
-    const cell = cellAt(event);
-    if (!cell) return;
     if (wallMode) {
-      sendCommand({ type: "placeWall", at: cell });
+      placeWall(wallAtPoint(pointAt(event)));
       wallMode = false;
       return;
     }
+    const cell = cellAtPoint(pointAt(event));
+    if (!cell) return;
     const units = ownUnits();
     const unit = units[selectedIndex];
     const clicked = units.findIndex((u) => u.x === cell.x && u.y === cell.y);
@@ -379,7 +392,7 @@ function startGame(room: string, playerId: string): void {
       const seconds = Math.ceil(match.countdownRemainingMs / 1000);
       return `自陣（下の列）のマスをクリックして小隊を置く ・ 開始まで ${seconds}`;
     }
-    return wallMode ? "壁モード: 置くマスをクリック（Esc で戻る）" : "";
+    return wallMode ? "壁モード: 壁を置きたいマスの境界をクリック（Esc で戻る）" : "";
   };
 
   const frame = () => {
@@ -387,16 +400,30 @@ function startGame(room: string, playerId: string): void {
     const since = now - snapshotAt;
     if (config && you !== null && !stopped) updateRoomInfo();
     if (config && you !== null && !match) {
-      render(ctx, { config, match: null, you, selectedUnitId: null, hover: null, wallMode: false, sinceSnapshotMs: 0 });
+      render(ctx, {
+        config,
+        match: null,
+        you,
+        selectedUnitId: null,
+        hover: null,
+        wallHover: null,
+        wallMode: false,
+        sinceSnapshotMs: 0,
+      });
     }
     if (config && match && you !== null) {
       const selected = ownUnits()[selectedIndex];
+      // Outside wall mode, show a wall only with the pointer near a border, so
+      // a click in the middle of a cell does not look like it places one.
+      const showWall = match.phase === "playing" && pointer !== null && (wallMode || nearBorder(config, pointer));
+      const wall = showWall ? wallAtPoint(pointer) : null;
       render(ctx, {
         config,
         match,
         you,
         selectedUnitId: selected?.id ?? null,
-        hover,
+        hover: cellAtPoint(pointer),
+        wallHover: wall ? { wall, ok: canPlaceWall(config, match, you, wall).ok } : null,
         wallMode,
         sinceSnapshotMs: since,
       });

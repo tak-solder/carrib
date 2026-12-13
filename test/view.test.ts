@@ -1,16 +1,24 @@
 import { describe, expect, it } from "vitest";
 import {
   fromScreenCell,
+  fromScreenPoint,
   screenSize,
   toScreenCell,
   toScreenPoint,
   unitIndex,
   unitIndexForNumber,
   unitNumber,
+  nearBorder,
+  rightClickWall,
+  WALL_FADE_MS,
+  WALL_MIN_OPACITY,
+  wallAtScreenPoint,
+  wallOpacity,
 } from "../src/client/view";
 import { DEFAULT_CONFIG, type GameConfig } from "../src/shared/config";
 import { createMatch, homeColumn } from "../src/shared/game";
-import type { PlayerIndex } from "../src/shared/types";
+import type { Cell, PlayerIndex, Wall, WallPlacement } from "../src/shared/types";
+import { wallInBounds, wallSegment } from "../src/shared/walls";
 
 // A board that is not square, so mixed-up width and height show up.
 const config: GameConfig = { ...DEFAULT_CONFIG, boardWidth: 9, boardHeight: 5 };
@@ -105,5 +113,151 @@ describe("board view", () => {
   it("reads a squad's index from its id", () => {
     expect(unitIndex("p0-u0")).toBe(0);
     expect(unitIndex("p1-u2")).toBe(2);
+  });
+});
+
+const allWalls = (c: GameConfig): WallPlacement[] => {
+  const walls: WallPlacement[] = [];
+  for (let x = 0; x <= c.boardWidth - 2; x++) {
+    for (let y = 0; y <= c.boardHeight - 2; y++) {
+      walls.push({ x, y, orientation: "vertical" }, { x, y, orientation: "horizontal" });
+    }
+  }
+  return walls;
+};
+
+describe("picking a wall with the pointer", () => {
+  it.each(players)("turns screen points back into board points, for player %i", (you) => {
+    for (const point of [
+      { x: 0, y: 0 },
+      { x: 2.5, y: 3.25 },
+      { x: 5, y: 9 },
+    ]) {
+      expect(toScreenPoint(config, you, fromScreenPoint(config, you, point))).toEqual(point);
+    }
+  });
+
+  it.each(players)("gives back every wall when pointing near its middle along its line, for player %i", (you) => {
+    for (const wall of allWalls(config)) {
+      const [a, b] = wallSegment(wall).map((p) => toScreenPoint(config, you, p)) as [Cell, Cell];
+      const middle = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      // A bit off the middle, along the wall, and a little to one side.
+      const along = { x: (b.x - a.x) * 0.15, y: (b.y - a.y) * 0.15 };
+      const side = { x: along.y * 0.5, y: along.x * 0.5 };
+      const point = { x: middle.x + along.x + side.x, y: middle.y + along.y + side.y };
+      expect(wallAtScreenPoint(config, you, point)).toEqual(wall);
+    }
+  });
+
+  it.each(players)(
+    "covers the one-cell border next to the pointer and reaches toward its half, for player %i",
+    (you) => {
+      const { cols, rows } = screenSize(config);
+      const covers = (wall: WallPlacement, a: Cell, b: Cell) => {
+        const [p, q] = wallSegment(wall).map((point) => toScreenPoint(config, you, point)) as [Cell, Cell];
+        const inside = (c: Cell) =>
+          c.x >= Math.min(p.x, q.x) &&
+          c.x <= Math.max(p.x, q.x) &&
+          c.y >= Math.min(p.y, q.y) &&
+          c.y <= Math.max(p.y, q.y);
+        return inside(a) && inside(b);
+      };
+      for (let line = 1; line < cols; line++) {
+        for (let cell = 0; cell < rows; cell++) {
+          for (const t of [0.2, 0.4, 0.5, 0.6, 0.8]) {
+            for (const off of [-0.15, 0, 0.15]) {
+              const wall = wallAtScreenPoint(config, you, { x: line + off, y: cell + t })!;
+              expect(covers(wall, { x: line, y: cell }, { x: line, y: cell + 1 })).toBe(true);
+              // Toward the pointer's half, or the other way where the board ends.
+              const toward = t >= 0.5 ? (cell + 1 < rows ? cell + 2 : cell - 1) : cell > 0 ? cell - 1 : cell + 2;
+              expect(
+                covers(wall, { x: line, y: Math.min(cell, toward) }, { x: line, y: Math.max(cell + 1, toward) }),
+              ).toBe(true);
+            }
+          }
+        }
+      }
+      for (let line = 1; line < rows; line++) {
+        for (let cell = 0; cell < cols; cell++) {
+          for (const t of [0.3, 0.5, 0.7]) {
+            const wall = wallAtScreenPoint(config, you, { x: cell + t, y: line + 0.1 })!;
+            expect(covers(wall, { x: cell, y: line }, { x: cell + 1, y: line })).toBe(true);
+          }
+        }
+      }
+    },
+  );
+
+  it("only counts the pointer as near a border within 0.2 cells of an inner grid line", () => {
+    const { cols, rows } = screenSize(config);
+    expect(nearBorder(config, { x: 2.5, y: 2.5 })).toBe(false);
+    expect(nearBorder(config, { x: 2.75, y: 2.5 })).toBe(false);
+    expect(nearBorder(config, { x: 2.85, y: 2.5 })).toBe(true);
+    expect(nearBorder(config, { x: 2.5, y: 3.1 })).toBe(true);
+    // The board's own edge is not a border walls go on.
+    expect(nearBorder(config, { x: 0.05, y: 2.5 })).toBe(false);
+    expect(nearBorder(config, { x: cols - 0.05, y: 2.5 })).toBe(false);
+    expect(nearBorder(config, { x: 2.5, y: rows + 1 })).toBe(false);
+  });
+
+  it.each(players)("places a wall with right-click only near a border, for player %i", (you) => {
+    // The middle of a cell: no wall, as no preview shows there.
+    expect(rightClickWall(config, you, { x: 2.5, y: 2.5 })).toBeNull();
+    expect(rightClickWall(config, you, { x: 2.75, y: 2.5 })).toBeNull();
+    // Near a border: the same wall the preview and wall mode would give.
+    for (const point of [
+      { x: 2.9, y: 2.5 },
+      { x: 2.5, y: 3.1 },
+    ]) {
+      expect(rightClickWall(config, you, point)).toEqual(wallAtScreenPoint(config, you, point));
+      expect(rightClickWall(config, you, point)).not.toBeNull();
+    }
+    // Wall mode still places a wall from the middle of a cell.
+    expect(wallAtScreenPoint(config, you, { x: 2.5, y: 2.5 })).not.toBeNull();
+  });
+
+  it("keeps walls on the board when pointing at its edge", () => {
+    const { cols, rows } = screenSize(config);
+    for (const you of players) {
+      for (const point of [
+        { x: 0, y: 0.1 },
+        { x: cols, y: rows - 0.1 },
+        { x: 0.1, y: rows },
+      ]) {
+        const wall = wallAtScreenPoint(config, you, point);
+        expect(wall).not.toBeNull();
+        expect(wallInBounds({ width: config.boardWidth, height: config.boardHeight }, wall!)).toBe(true);
+      }
+      expect(wallAtScreenPoint(config, you, { x: -0.5, y: 2 })).toBeNull();
+      expect(wallAtScreenPoint(config, you, { x: 2, y: rows + 0.5 })).toBeNull();
+    }
+  });
+});
+
+const fadingWall = (expiresAtMs: number | null): Wall => ({
+  x: 1,
+  y: 1,
+  orientation: "vertical",
+  owner: 0,
+  expiresAtMs,
+});
+
+describe("fading walls", () => {
+  const wall = fadingWall;
+
+  it("draws walls that stay fully opaque", () => {
+    expect(wallOpacity(wall(null), 999_999)).toBe(1);
+  });
+
+  it("starts fading 5 seconds before a wall disappears and stops at 0.3", () => {
+    const w = wall(30_000);
+    expect(WALL_FADE_MS).toBe(5_000);
+    expect(WALL_MIN_OPACITY).toBe(0.3);
+    expect(wallOpacity(w, 0)).toBe(1);
+    expect(wallOpacity(w, 25_000)).toBe(1);
+    expect(wallOpacity(w, 27_500)).toBeCloseTo(0.65);
+    expect(wallOpacity(w, 29_000)).toBeCloseTo(0.44);
+    expect(wallOpacity(w, 30_000)).toBeCloseTo(0.3);
+    expect(wallOpacity(w, 31_000)).toBeCloseTo(0.3);
   });
 });

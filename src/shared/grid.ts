@@ -24,12 +24,22 @@ function neighbors(size: GridSize, c: Cell): Cell[] {
 }
 
 /**
- * Breadth-first shortest path on a 4-connected grid.
+ * Key of the border between two cells that share a side. The same border gives
+ * the same key whichever cell comes first.
+ */
+export function edgeKey(a: Cell, b: Cell): string {
+  const first = a.x < b.x || (a.x === b.x && a.y < b.y);
+  return first ? `${cellKey(a)}|${cellKey(b)}` : `${cellKey(b)}|${cellKey(a)}`;
+}
+
+/**
+ * Breadth-first shortest path on a 4-connected grid. `blocked` holds the
+ * borders (see `edgeKey`) that cannot be crossed.
  * Returns the cells to walk through (excluding `from`, including `to`),
  * an empty array if already there, or `null` if unreachable.
  */
 export function findPath(size: GridSize, blocked: ReadonlySet<string>, from: Cell, to: Cell): Cell[] | null {
-  if (!inBounds(size, to) || blocked.has(cellKey(to))) return null;
+  if (!inBounds(size, to)) return null;
   if (sameCell(from, to)) return [];
   const previous = new Map<string, Cell | null>([[cellKey(from), null]]);
   const queue: Cell[] = [from];
@@ -37,7 +47,7 @@ export function findPath(size: GridSize, blocked: ReadonlySet<string>, from: Cel
     const current = queue[head]!;
     for (const next of neighbors(size, current)) {
       const key = cellKey(next);
-      if (previous.has(key) || blocked.has(key)) continue;
+      if (previous.has(key) || blocked.has(edgeKey(current, next))) continue;
       previous.set(key, current);
       if (sameCell(next, to)) {
         const path: Cell[] = [];
@@ -54,30 +64,22 @@ export function findPath(size: GridSize, blocked: ReadonlySet<string>, from: Cel
   return null;
 }
 
-/** True if every non-blocked cell can reach every other non-blocked cell. */
+/** True if every cell can reach every other cell without crossing a blocked border. */
 export function isConnected(size: GridSize, blocked: ReadonlySet<string>): boolean {
-  let start: Cell | null = null;
-  let open = 0;
-  for (let y = 0; y < size.height; y++) {
-    for (let x = 0; x < size.width; x++) {
-      if (!blocked.has(cellKey({ x, y }))) {
-        open++;
-        start ??= { x, y };
-      }
-    }
-  }
-  if (!start) return true;
+  if (size.width <= 0 || size.height <= 0) return true;
+  const start = { x: 0, y: 0 };
   const seen = new Set<string>([cellKey(start)]);
   const queue: Cell[] = [start];
   for (let head = 0; head < queue.length; head++) {
-    for (const next of neighbors(size, queue[head]!)) {
+    const current = queue[head]!;
+    for (const next of neighbors(size, current)) {
       const key = cellKey(next);
-      if (seen.has(key) || blocked.has(key)) continue;
+      if (seen.has(key) || blocked.has(edgeKey(current, next))) continue;
       seen.add(key);
       queue.push(next);
     }
   }
-  return seen.size === open;
+  return seen.size === size.width * size.height;
 }
 
 /**
