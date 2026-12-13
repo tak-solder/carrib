@@ -73,3 +73,29 @@ export const DEFAULT_CONFIG: GameConfig = {
   aiDecisionIntervalMs: { easy: 2_000, normal: 1_000, hard: 500 },
   disconnectForfeitMs: 15_000,
 };
+
+/** Rule sets a room can be played with. The first person in an empty room picks one. */
+export type GameMode = "normal" | "easy";
+
+export const GAME_MODES: readonly GameMode[] = ["normal", "easy"];
+
+/**
+ * Fewer things to watch: one squad each and packages half as often. The home
+ * regen bonus still tops out at twice as fast, here with the one squad home.
+ */
+export const EASY_CONFIG: GameConfig = {
+  ...DEFAULT_CONFIG,
+  unitsPerPlayer: 1,
+  package: { ...DEFAULT_CONFIG.package, spawnIntervalMs: DEFAULT_CONFIG.package.spawnIntervalMs * 2 },
+  wall: { ...DEFAULT_CONFIG.wall, homeRegenMultiplier: [1, 2] },
+};
+
+export const MODE_CONFIGS: Record<GameMode, GameConfig> = {
+  normal: DEFAULT_CONFIG,
+  easy: EASY_CONFIG,
+};
+
+/** Reads a mode from a URL parameter. Anything unknown means the normal rules. */
+export function parseGameMode(value: string | null | undefined): GameMode {
+  return GAME_MODES.find((mode) => mode === value) ?? "normal";
+}

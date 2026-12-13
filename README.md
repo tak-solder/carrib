@@ -8,7 +8,7 @@ This is an early prototype. Rules and numbers are still being tuned.
 
 ## How to play
 
-1. Open the page and press **部屋を作る** (create room).
+1. Open the page, pick the rules and press **部屋を作る** (create room). **通常** (normal) gives each player two squads. **イージー** (easy, `?mode=easy`) gives one squad each and packages half as often (every 6 seconds instead of 3). The room keeps the rules of the person who opened it, also for rematches.
 2. Open the same URL in a second tab or send it to a friend.
 3. Once both players are in, a 5-second countdown starts. During it, each player picks the starting cells of their squads in their own home row. Squads you do not move stay in the middle of the row. Neither player sees the other's placement until the match starts.
 
@@ -30,7 +30,7 @@ Wall rules:
 - A wall that would split the board into separate areas is refused.
 - Each player starts with one wall and regains one every 15 seconds, up to 5 in stock.
 - A wall disappears 30 seconds after it is placed (`wall.lifetimeMs`; `null` keeps walls). It fades over its last 5 seconds but stays visible until it is gone.
-- The more of your squads stand in your home column, the faster walls come back, up to twice as fast with both there (one every 7.5 seconds).
+- The more of your squads stand in your home column, the faster walls come back, up to twice as fast with all of them there (one every 7.5 seconds).
 
 ## Development
 

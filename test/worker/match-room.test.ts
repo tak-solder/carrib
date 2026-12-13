@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { DEFAULT_CONFIG } from "../../src/shared/config";
+import { DEFAULT_CONFIG, EASY_CONFIG } from "../../src/shared/config";
 import { TestClient, workerFetch } from "./client";
 
 const open: TestClient[] = [];
@@ -241,6 +241,21 @@ describe("messages", () => {
     },
     DEFAULT_CONFIG.countdownMs + 15_000,
   );
+
+  it("uses the rules the first visitor asks for, and keeps them for the second", async () => {
+    const room = newRoom();
+    const a = await join(room, player("a"), { mode: "easy" });
+    expect(await a.next("welcome")).toMatchObject({ mode: "easy", config: EASY_CONFIG });
+    const b = await join(room, player("b"), { mode: "normal" });
+    expect(await b.next("welcome")).toMatchObject({ mode: "easy", config: EASY_CONFIG });
+    const state = await a.next("state", (m) => m.match?.phase === "countdown");
+    expect(state.match!.units.filter((u) => u.owner === 0)).toHaveLength(1);
+  });
+
+  it("uses the normal rules when no mode is asked for", async () => {
+    const a = await join(newRoom(), player("a"));
+    expect(await a.next("welcome")).toMatchObject({ mode: "normal", config: DEFAULT_CONFIG });
+  });
 
   it("starts a match against a bot opponent when the first visitor asks for one", async () => {
     const a = await join(newRoom(), player("a"), { opponent: "bot" });
