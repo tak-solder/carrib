@@ -188,11 +188,27 @@ describe("walls", () => {
     expect(state.walls).toHaveLength(0);
   });
 
-  it("keeps walls by default", () => {
-    const { cfg, state } = playing();
+  it("keeps walls when no lifetime is configured", () => {
+    const { cfg, state } = playing({ wall: { ...config.wall, lifetimeMs: null } });
     applyCommand(cfg, state, 0, { type: "placeWall", at: { x: 5, y: 0 }, orientation: "vertical" });
     step(cfg, state, 60_000);
     expect(state.walls).toHaveLength(1);
+  });
+
+  it("starts with one wall, regains one every 15 seconds and lets each stand 30 seconds by default", () => {
+    expect(config.wall.initialStock).toBe(1);
+    expect(config.wall.regenMs).toBe(15_000);
+    expect(config.wall.lifetimeMs).toBe(30_000);
+    const { cfg, state } = playing();
+    for (const u of state.units) u.x = 3 + u.owner * 4;
+    expect(state.players[0].wallStock).toBe(1);
+    applyCommand(cfg, state, 0, { type: "placeWall", at: { x: 5, y: 0 }, orientation: "vertical" });
+    step(cfg, state, 15_000);
+    expect(state.players[0].wallStock).toBe(1);
+    step(cfg, state, 14_999);
+    expect(state.walls).toHaveLength(1);
+    step(cfg, state, 1);
+    expect(state.walls).toHaveLength(0);
   });
 });
 

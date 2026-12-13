@@ -28,7 +28,8 @@ Wall rules:
 - Walls cannot run along a home row, so a squad can always walk along its home. A wall between a home row and the row next to it is fine.
 - A wall cannot close the border a squad is crossing at that moment. Squads and packages on the cells next to a wall do not matter.
 - A wall that would split the board into separate areas is refused.
-- Each player regains one wall every 10 seconds, up to 5 in stock.
+- Each player starts with one wall and regains one every 15 seconds, up to 5 in stock.
+- A wall disappears 30 seconds after it is placed (`wall.lifetimeMs`; `null` keeps walls).
 - The more of your squads stand in your home column, the faster walls come back.
 
 ## Development

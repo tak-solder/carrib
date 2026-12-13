@@ -193,8 +193,11 @@ describe("where walls can go", () => {
 
   it("places the wall it was given, with its owner", () => {
     const { cfg, state } = playing();
+    state.elapsedMs = 1_000;
     expect(applyCommand(cfg, state, 1, wallAt(h(4, 6)))).toEqual({ ok: true });
-    expect(state.walls).toEqual([{ x: 4, y: 6, orientation: "horizontal", owner: 1, expiresAtMs: null }]);
+    expect(state.walls).toEqual([
+      { x: 4, y: 6, orientation: "horizontal", owner: 1, expiresAtMs: 1_000 + cfg.wall.lifetimeMs! },
+    ]);
     expect(closed(state, [4, 6], [4, 7])).toBe(true);
     expect(closed(state, [5, 6], [5, 7])).toBe(true);
     expect(closed(state, [6, 6], [6, 7])).toBe(false);
@@ -269,7 +272,7 @@ describe("wall stock", () => {
     unit(state, "p0-u0").x = 0;
     state.players[0].wallStock = 0;
     const needed = cfg.wall.regenMs / cfg.wall.homeRegenMultiplier[1]!;
-    step(cfg, state, Math.floor(needed));
+    step(cfg, state, Math.ceil(needed) - 1);
     expect(state.players[0].wallStock).toBe(0);
     step(cfg, state, 1);
     expect(state.players[0].wallStock).toBe(1);

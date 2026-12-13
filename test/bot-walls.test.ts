@@ -165,6 +165,7 @@ describe("simple bot walls", () => {
     // The other side walks toward packages too, so there is someone to block.
     const runner = { x: 0, y: 0 };
     const refused: string[] = [];
+    let placed = 0;
     while (state.phase !== "finished") {
       if (state.phase === "playing") {
         const pkg = state.packages[0];
@@ -176,11 +177,27 @@ describe("simple bot walls", () => {
         for (const command of decideSimple(observe(state), memory)) {
           const result = applyCommand(config, state, BOT, command);
           if (!result.ok) refused.push(`${command.type}: ${result.reason}`);
+          else if (command.type === "placeWall") placed++;
         }
       }
       step(config, state, config.aiDecisionIntervalMs.normal);
     }
     expect(refused).toEqual([]);
-    expect(state.walls.filter((w) => w.owner === BOT).length).toBeGreaterThan(5);
+    // Walls expire, so count what it placed rather than what still stands.
+    expect(placed).toBeGreaterThan(5);
+  });
+
+  it("closes the same border again once its wall has expired", () => {
+    const state = setup({ x: 2, y: 5 });
+    state.players[BOT].wallStock = 2;
+    const memory: SimpleBotMemory = { lastWallAtMs: null };
+    const first = decideSimple(observe(state), memory).find((c) => c.type === "placeWall")!;
+    expect(applyCommand(config, state, BOT, first)).toEqual({ ok: true });
+    expect(state.walls).toEqual([expect.objectContaining({ ...v(4, 5), expiresAtMs: config.wall.lifetimeMs })]);
+    // While it stands, the next wall goes one border further out.
+    expect(wallOf(state)).toEqual(v(3, 5));
+    step(config, state, config.wall.lifetimeMs!);
+    expect(state.walls).toEqual([]);
+    expect(wallOf(state)).toEqual(v(4, 5));
   });
 });
