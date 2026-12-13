@@ -3,7 +3,7 @@ import { chooseWall, decideSimple, type SimpleBotMemory } from "../src/shared/bo
 import { DEFAULT_CONFIG, type GameConfig } from "../src/shared/config";
 import { applyCommand, createMatch, step, toPublicState } from "../src/shared/game";
 import { gridLine } from "../src/shared/grid";
-import type { Cell, MatchState } from "../src/shared/types";
+import type { Cell, MatchState, WallPlacement } from "../src/shared/types";
 
 const config: GameConfig = DEFAULT_CONFIG;
 const BOT = 1 as const;
@@ -66,51 +66,60 @@ describe("gridLine", () => {
   });
 });
 
+const v = (x: number, y: number): WallPlacement => ({ x, y, orientation: "vertical" });
+const h = (x: number, y: number): WallPlacement => ({ x, y, orientation: "horizontal" });
+const put = (state: MatchState, wall: WallPlacement) => state.walls.push({ ...wall, owner: 0, expiresAtMs: null });
+
 describe("simple bot walls", () => {
-  it("puts the wall next to the package, on the side of the closest opponent unit", () => {
-    expect(wallOf(setup({ x: 2, y: 5 }))).toEqual({ x: 4, y: 5 });
-    expect(wallOf(setup({ x: 5, y: 8 }))).toEqual({ x: 5, y: 6 });
+  it("closes the border next to the package, on the side of the closest opponent unit", () => {
+    // Between columns 4 and 5.
+    expect(wallOf(setup({ x: 2, y: 5 }))).toEqual(v(4, 5));
+    // Between rows 5 and 6.
+    expect(wallOf(setup({ x: 5, y: 8 }))).toEqual(h(5, 5));
   });
 
-  it("takes the cell next to the package along the line when the unit is off to a slant", () => {
-    // From (5, 5) to (2, 3) the line leaves along x first.
-    expect(wallOf(setup({ x: 2, y: 3 }))).toEqual({ x: 4, y: 5 });
-    // From (5, 5) to (4, 1) it leaves along y first.
-    expect(wallOf(setup({ x: 4, y: 1 }))).toEqual({ x: 5, y: 4 });
+  it("reaches toward the unit's side when the unit is off to a slant", () => {
+    // From (5, 5) to (2, 3) the line leaves along x first; the unit is above row 5.
+    expect(wallOf(setup({ x: 2, y: 3 }))).toEqual(v(4, 4));
+    // From (5, 5) to (4, 1) it leaves along y first; the unit is left of column 5.
+    expect(wallOf(setup({ x: 4, y: 1 }))).toEqual(h(4, 4));
   });
 
-  it("moves one cell toward the unit when the first cell cannot take a wall", () => {
-    const walled = setup({ x: 2, y: 5 });
-    walled.walls.push({ x: 4, y: 5, owner: 0, expiresAtMs: null });
-    expect(wallOf(walled)).toEqual({ x: 3, y: 5 });
-
-    const occupied = setup({ x: 2, y: 5 });
-    Object.assign(unitById(occupied, "p1-u0"), { x: 4, y: 5 });
-    expect(wallOf(occupied)).toEqual({ x: 3, y: 5 });
+  it("uses the wall reaching the other way when the first one cannot go", () => {
+    const state = setup({ x: 2, y: 5 });
+    put(state, h(4, 5)); // crosses v(4, 5)
+    expect(wallOf(state)).toEqual(v(4, 4));
   });
 
-  it("never walls a home column", () => {
-    // From (5, 5) to (0, 5): the cells between are 4..1, and 1 is not home.
-    const state = setup({ x: 0, y: 5 });
-    for (const x of [4, 3, 2]) state.walls.push({ x, y: 5, owner: 0, expiresAtMs: null });
-    expect(wallOf(state)).toEqual({ x: 1, y: 5 });
-    state.walls.push({ x: 1, y: 5, owner: 0, expiresAtMs: null });
-    // Nothing left on that line, and the other opponent units are farther away.
-    expect(wallOf(state)).not.toEqual({ x: 0, y: 5 });
+  it("moves one border toward the unit when neither wall fits at the first", () => {
+    const state = setup({ x: 2, y: 5 });
+    put(state, v(4, 5));
+    expect(wallOf(state)).toEqual(v(3, 5));
   });
 
-  it("goes on to the next closest pair when no cell on the line can take a wall", () => {
-    // The closest unit stands right next to the package, so there is no cell between them.
+  it("never puts a wall along a home column", () => {
+    // From (1, 5) to (0, 8) the line leaves along y, and the unit is on the
+    // home side, but the wall reaching into the home column is not allowed.
+    const state = setup({ x: 0, y: 8 });
+    state.packages = [{ id: "pkg", x: 1, y: 5, points: 1 }];
+    expect(wallOf(state)).toEqual(h(1, 5));
+  });
+
+  it("goes on to the next closest pair when no border on the line can take a wall", () => {
+    // The closest unit stands right next to the package, and both walls
+    // across that one border are crossed by walls already there.
     const state = setup({ x: 4, y: 5 });
+    put(state, h(4, 4));
+    put(state, h(4, 5));
     Object.assign(unitById(state, "p0-u1"), { x: 5, y: 2 });
-    expect(wallOf(state)).toEqual({ x: 5, y: 4 });
+    expect(wallOf(state)).toEqual(h(5, 3));
   });
 
   it("ignores opponent units that are carrying a package", () => {
     const state = setup({ x: 3, y: 5 });
     unitById(state, "p0-u0").carrying = 1;
     Object.assign(unitById(state, "p0-u1"), { x: 5, y: 8 });
-    expect(wallOf(state)).toEqual({ x: 5, y: 6 });
+    expect(wallOf(state)).toEqual(h(5, 5));
   });
 
   it("places nothing without walls in stock", () => {
@@ -134,13 +143,13 @@ describe("simple bot walls", () => {
     const walls = () => decideSimple(observe(state), memory, options).filter((c) => c.type === "placeWall");
 
     const first = walls();
-    expect(first).toEqual([{ type: "placeWall", at: { x: 4, y: 5 } }]);
+    expect(first).toEqual([{ type: "placeWall", at: { x: 4, y: 5 }, orientation: "vertical" }]);
     expect(applyCommand(config, state, BOT, first[0]!)).toEqual({ ok: true });
 
     state.elapsedMs += 4_999;
     expect(walls()).toEqual([]);
     state.elapsedMs += 1;
-    expect(walls()).toEqual([{ type: "placeWall", at: { x: 3, y: 5 } }]);
+    expect(walls()).toEqual([{ type: "placeWall", at: { x: 3, y: 5 }, orientation: "vertical" }]);
   });
 
   it("forgets the last wall when a rematch restarts the clock", () => {

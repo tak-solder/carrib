@@ -1,5 +1,6 @@
 import type { GameConfig } from "../shared/config";
-import type { Cell, PlayerIndex } from "../shared/types";
+import type { Cell, PlayerIndex, WallPlacement } from "../shared/types";
+import { wallFromSegment } from "../shared/walls";
 
 /**
  * The server keeps player 0's home on the left column and player 1's on the
@@ -55,4 +56,34 @@ export function unitNumber(config: GameConfig, you: PlayerIndex, index: number):
 /** The squad index shown with a number; the inverse of `unitNumber`. */
 export function unitIndexForNumber(config: GameConfig, you: PlayerIndex, number: number): number {
   return you === 0 ? number - 1 : config.unitsPerPlayer - number;
+}
+
+/** Turns a screen point into a board point, both in cell units; the inverse of `toScreenPoint`. */
+export function fromScreenPoint(config: GameConfig, you: PlayerIndex, point: Cell): Cell {
+  return you === 0 ? { x: config.boardWidth - point.y, y: point.x } : { x: point.y, y: config.boardHeight - point.x };
+}
+
+/**
+ * The wall a pointer at `point` (screen, cell units) would place. It is
+ * centered on the grid point nearest to the pointer that walls can be centered
+ * on, and runs along the grid line the pointer is closer to. Returns `null`
+ * off the board.
+ */
+export function wallAtScreenPoint(config: GameConfig, you: PlayerIndex, point: Cell): WallPlacement | null {
+  const { cols, rows } = screenSize(config);
+  if (point.x < 0 || point.y < 0 || point.x > cols || point.y > rows) return null;
+  const cx = Math.min(Math.max(Math.round(point.x), 1), cols - 1);
+  const cy = Math.min(Math.max(Math.round(point.y), 1), rows - 1);
+  // Farther off the horizontal line than off the vertical one: along the vertical line.
+  const vertical = Math.abs(point.y - cy) > Math.abs(point.x - cx);
+  const [a, b] = vertical
+    ? [
+        { x: cx, y: cy - 1 },
+        { x: cx, y: cy + 1 },
+      ]
+    : [
+        { x: cx - 1, y: cy },
+        { x: cx + 1, y: cy },
+      ];
+  return wallFromSegment(fromScreenPoint(config, you, a), fromScreenPoint(config, you, b));
 }

@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_CONFIG, type GameConfig } from "../src/shared/config";
 import { boardCenter, createMatch, forfeit, isAnyHomeCell, step } from "../src/shared/game";
-import type { MatchState } from "../src/shared/types";
 import { playing } from "./helpers";
 
 describe("match clock", () => {
@@ -129,18 +128,17 @@ describe("package spawning", () => {
     expect(state.packages).toHaveLength(1);
   });
 
-  it("skips cells that hold a wall or a unit", () => {
+  it("skips cells that hold a unit, but not cells next to a wall", () => {
     const cfg: GameConfig = { ...DEFAULT_CONFIG, package: { ...DEFAULT_CONFIG.package, spawnRadius: 0 } };
     const center = boardCenter(cfg);
-    const blockCenter = (state: MatchState, kind: "wall" | "unit") => {
-      if (kind === "wall") state.walls.push({ ...center, owner: 0, expiresAtMs: null });
-      else Object.assign(state.units[0]!, center);
-    };
-    for (const kind of ["wall", "unit"] as const) {
-      const state = createMatch(cfg, 3);
-      blockCenter(state, kind);
-      step(cfg, state, cfg.countdownMs + cfg.package.spawnIntervalMs * 3);
-      expect(state.packages).toEqual([]);
-    }
+    const blocked = createMatch(cfg, 3);
+    Object.assign(blocked.units[0]!, center);
+    step(cfg, blocked, cfg.countdownMs + cfg.package.spawnIntervalMs * 3);
+    expect(blocked.packages).toEqual([]);
+
+    const walled = createMatch(cfg, 3);
+    walled.walls.push({ ...center, orientation: "vertical", owner: 0, expiresAtMs: null });
+    step(cfg, walled, cfg.countdownMs);
+    expect(walled.packages).toEqual([expect.objectContaining(center)]);
   });
 });

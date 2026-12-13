@@ -1,16 +1,19 @@
 import { describe, expect, it } from "vitest";
 import {
   fromScreenCell,
+  fromScreenPoint,
   screenSize,
   toScreenCell,
   toScreenPoint,
   unitIndex,
   unitIndexForNumber,
   unitNumber,
+  wallAtScreenPoint,
 } from "../src/client/view";
 import { DEFAULT_CONFIG, type GameConfig } from "../src/shared/config";
 import { createMatch, homeColumn } from "../src/shared/game";
-import type { PlayerIndex } from "../src/shared/types";
+import type { Cell, PlayerIndex, WallPlacement } from "../src/shared/types";
+import { wallInBounds, wallSegment } from "../src/shared/walls";
 
 // A board that is not square, so mixed-up width and height show up.
 const config: GameConfig = { ...DEFAULT_CONFIG, boardWidth: 9, boardHeight: 5 };
@@ -105,5 +108,56 @@ describe("board view", () => {
   it("reads a squad's index from its id", () => {
     expect(unitIndex("p0-u0")).toBe(0);
     expect(unitIndex("p1-u2")).toBe(2);
+  });
+});
+
+const allWalls = (c: GameConfig): WallPlacement[] => {
+  const walls: WallPlacement[] = [];
+  for (let x = 0; x <= c.boardWidth - 2; x++) {
+    for (let y = 0; y <= c.boardHeight - 2; y++) {
+      walls.push({ x, y, orientation: "vertical" }, { x, y, orientation: "horizontal" });
+    }
+  }
+  return walls;
+};
+
+describe("picking a wall with the pointer", () => {
+  it.each(players)("turns screen points back into board points, for player %i", (you) => {
+    for (const point of [
+      { x: 0, y: 0 },
+      { x: 2.5, y: 3.25 },
+      { x: 5, y: 9 },
+    ]) {
+      expect(toScreenPoint(config, you, fromScreenPoint(config, you, point))).toEqual(point);
+    }
+  });
+
+  it.each(players)("gives back every wall when pointing near its middle along its line, for player %i", (you) => {
+    for (const wall of allWalls(config)) {
+      const [a, b] = wallSegment(wall).map((p) => toScreenPoint(config, you, p)) as [Cell, Cell];
+      const middle = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      // A bit off the middle, along the wall, and a little to one side.
+      const along = { x: (b.x - a.x) * 0.15, y: (b.y - a.y) * 0.15 };
+      const side = { x: along.y * 0.5, y: along.x * 0.5 };
+      const point = { x: middle.x + along.x + side.x, y: middle.y + along.y + side.y };
+      expect(wallAtScreenPoint(config, you, point)).toEqual(wall);
+    }
+  });
+
+  it("keeps walls on the board when pointing at its edge", () => {
+    const { cols, rows } = screenSize(config);
+    for (const you of players) {
+      for (const point of [
+        { x: 0, y: 0.1 },
+        { x: cols, y: rows - 0.1 },
+        { x: 0.1, y: rows },
+      ]) {
+        const wall = wallAtScreenPoint(config, you, point);
+        expect(wall).not.toBeNull();
+        expect(wallInBounds({ width: config.boardWidth, height: config.boardHeight }, wall!)).toBe(true);
+      }
+      expect(wallAtScreenPoint(config, you, { x: -0.5, y: 2 })).toBeNull();
+      expect(wallAtScreenPoint(config, you, { x: 2, y: rows + 0.5 })).toBeNull();
+    }
   });
 });

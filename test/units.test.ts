@@ -19,37 +19,27 @@ function unit(state: MatchState, id: string) {
 }
 
 describe("walls and moving units", () => {
-  it("refuses a wall on the cell a unit is already stepping into", () => {
+  it("refuses a wall across the border a unit is already crossing", () => {
     const { cfg, state } = playing();
     const u = unit(state, "p0-u0");
     applyCommand(cfg, state, 0, { type: "move", unitId: u.id, to: { x: 4, y: u.y } });
     step(cfg, state, cfg.moveMsPerCell / 2);
     expect(u.x).toBe(0);
-    expect(canPlaceWall(cfg, state, 1, { x: 1, y: u.y })).toEqual({ ok: false, reason: "occupied" });
-    // The cell after that is still fine.
-    expect(canPlaceWall(cfg, state, 1, { x: 2, y: u.y })).toEqual({ ok: true });
+    expect(canPlaceWall(cfg, state, 1, { x: 0, y: u.y, orientation: "vertical" })).toEqual({
+      ok: false,
+      reason: "unit_crossing",
+    });
+    // The border after that is still fine.
+    expect(canPlaceWall(cfg, state, 1, { x: 1, y: u.y, orientation: "vertical" })).toEqual({ ok: true });
   });
 
-  it("stops a unit and records when a wall lands on its target", () => {
-    const { cfg, state } = playing();
-    const u = unit(state, "p0-u0");
-    applyCommand(cfg, state, 0, { type: "move", unitId: u.id, to: { x: 5, y: 5 } });
-    step(cfg, state, 1_000);
-    expect(applyCommand(cfg, state, 1, { type: "placeWall", at: { x: 5, y: 5 } })).toEqual({ ok: true });
-    expect(u.target).toBeNull();
-    expect(u.targetBlockedAtMs).toBe(state.elapsedMs);
-    // A new order clears the flag.
-    applyCommand(cfg, state, 0, { type: "move", unitId: u.id, to: { x: 4, y: 5 } });
-    expect(u.targetBlockedAtMs).toBeNull();
-  });
-
-  it("does not flag units whose path only had to bend around a wall", () => {
+  it("keeps the order of units whose path only had to bend around a wall", () => {
     const { cfg, state } = playing();
     const u = unit(state, "p0-u0");
     applyCommand(cfg, state, 0, { type: "move", unitId: u.id, to: { x: 4, y: u.y } });
-    applyCommand(cfg, state, 1, { type: "placeWall", at: { x: 2, y: u.y } });
+    applyCommand(cfg, state, 1, { type: "placeWall", at: { x: 1, y: u.y }, orientation: "vertical" });
     expect(u.target).toEqual({ x: 4, y: u.y });
-    expect(u.targetBlockedAtMs).toBeNull();
+    expect(u.path.at(-1)).toEqual({ x: 4, y: u.y });
   });
 });
 

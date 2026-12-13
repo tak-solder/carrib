@@ -19,14 +19,27 @@ export interface Unit {
   progressMs: number;
   /** Points of the package being carried, or `null`. */
   carrying: number | null;
-  /**
-   * Match time at which the unit stopped because a wall was placed on its
-   * target, or `null`. The owner's client shows a notice when this changes.
-   */
-  targetBlockedAtMs: number | null;
 }
 
-export interface Wall extends Cell {
+/**
+ * Which way a wall runs, in board coordinates (player 0's home is the column
+ * x = 0). Screens turn the board, so it may look the other way on screen.
+ */
+export type WallOrientation = "horizontal" | "vertical";
+
+/**
+ * Where a wall stands. Walls lie on the borders between cells and are two
+ * cells long, like in Quoridor. (x, y) is the top-left cell of the 2x2 block
+ * whose middle point is the wall's center:
+ *
+ * - `vertical`: between columns x and x + 1, along rows y and y + 1.
+ * - `horizontal`: between rows y and y + 1, along columns x and x + 1.
+ */
+export interface WallPlacement extends Cell {
+  orientation: WallOrientation;
+}
+
+export interface Wall extends WallPlacement {
   owner: PlayerIndex;
   /** Match time at which the wall disappears, or `null` if it stays. */
   expiresAtMs: number | null;
@@ -77,7 +90,7 @@ export type PublicMatchState = Omit<MatchState, "rngState" | "nextId">;
  */
 export type Command =
   | { type: "move"; unitId: string; to: Cell }
-  | { type: "placeWall"; at: Cell }
+  | { type: "placeWall"; at: Cell; orientation: WallOrientation }
   /** Before the match: put a unit on a cell of your home zone. */
   | { type: "placeUnit"; unitId: string; at: Cell };
 
@@ -90,6 +103,7 @@ export type CommandRejection =
   | "out_of_bounds"
   | "blocked"
   | "occupied"
+  | "unit_crossing"
   | "home_zone"
   | "no_stock"
   | "would_split_board";

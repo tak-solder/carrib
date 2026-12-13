@@ -14,9 +14,12 @@ describe("parseClientMessage", () => {
 
   it("drops fields it does not know about", () => {
     const parsed = parseClientMessage(
-      '{"type":"command","extra":1,"command":{"type":"placeWall","at":{"x":1,"y":2,"z":3},"owner":0}}',
+      '{"type":"command","extra":1,"command":{"type":"placeWall","at":{"x":1,"y":2,"z":3},"orientation":"horizontal","owner":0}}',
     );
-    expect(parsed).toEqual({ type: "command", command: { type: "placeWall", at: { x: 1, y: 2 } } });
+    expect(parsed).toEqual({
+      type: "command",
+      command: { type: "placeWall", at: { x: 1, y: 2 }, orientation: "horizontal" },
+    });
   });
 
   it.each([
@@ -30,10 +33,21 @@ describe("parseClientMessage", () => {
     ["an unknown command", '{"type":"command","command":{"type":"teleport","at":{"x":1,"y":1}}}'],
     ["a move without a unit", '{"type":"command","command":{"type":"move","to":{"x":1,"y":1}}}'],
     ["a move with a numeric unit id", '{"type":"command","command":{"type":"move","unitId":3,"to":{"x":1,"y":1}}}'],
-    ["a cell given as a string", '{"type":"command","command":{"type":"placeWall","at":{"x":"1","y":1}}}'],
-    ["a cell missing y", '{"type":"command","command":{"type":"placeWall","at":{"x":1}}}'],
-    ["a fractional coordinate", '{"type":"command","command":{"type":"placeWall","at":{"x":1,"y":0.5}}}'],
-    ["an infinite coordinate", '{"type":"command","command":{"type":"placeWall","at":{"x":1e999,"y":0}}}'],
+    ["a cell given as a string", '{"type":"command","command":{"type":"move","unitId":"p0-u0","to":{"x":"1","y":1}}}'],
+    ["a cell missing y", '{"type":"command","command":{"type":"move","unitId":"p0-u0","to":{"x":1}}}'],
+    [
+      "a fractional coordinate",
+      '{"type":"command","command":{"type":"placeWall","at":{"x":1,"y":0.5},"orientation":"vertical"}}',
+    ],
+    [
+      "an infinite coordinate",
+      '{"type":"command","command":{"type":"placeWall","at":{"x":1e999,"y":0},"orientation":"vertical"}}',
+    ],
+    ["a wall without an orientation", '{"type":"command","command":{"type":"placeWall","at":{"x":1,"y":1}}}'],
+    [
+      "a wall with an unknown orientation",
+      '{"type":"command","command":{"type":"placeWall","at":{"x":1,"y":1},"orientation":"diagonal"}}',
+    ],
   ])("rejects %s", (_name, raw) => {
     expect(parseClientMessage(raw)).toBeNull();
   });

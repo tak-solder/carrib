@@ -18,15 +18,18 @@ Controls (PC only):
 - `1` / `2` / `3` or click one of your squads to select it.
 - During the countdown, click a cell of your home row to put the selected squad there. The next squad is selected after each placement.
 - Left-click a cell to send the selected squad there. Squads pick up a package when they walk over it. Hold Shift to send it onto a cell where another of your squads stands.
-- Right-click a cell, or press `W` and then left-click, to place a wall.
+- Right-click near a grid line, or press `W` and then left-click, to place a wall there. The wall goes on the borders between cells, centered on the grid point nearest to the pointer, along the line the pointer is closer to. A preview shows where it would go.
 - Deliver a package to your home row to score. With a carrying squad selected, clicking any of your home cells sends it there, even one where another squad stands.
 
 Wall rules:
 
+- Walls lie on the borders between cells and are two cells long, as in Quoridor. Squads cannot cross them.
+- Walls cannot overlap or cross each other. They may touch end to end or meet in a T.
+- Walls cannot run along a home row, so a squad can always walk along its home. A wall between a home row and the row next to it is fine.
+- A wall cannot close the border a squad is crossing at that moment. Squads and packages on the cells next to a wall do not matter.
+- A wall that would split the board into separate areas is refused.
 - Each player regains one wall every 10 seconds, up to 5 in stock.
 - The more of your squads stand in your home column, the faster walls come back.
-- Walls cannot go on home columns or on cells with a squad or package.
-- A wall that would split the board into separate areas is refused.
 
 ## Development
 

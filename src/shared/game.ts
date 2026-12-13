@@ -1,5 +1,5 @@
 import type { GameConfig } from "./config";
-import { cellKey, findPath, inBounds, isConnected, sameCell } from "./grid";
+import { edgeKey, findPath, inBounds, isConnected, sameCell } from "./grid";
 import { nextRandom } from "./rng";
 import type {
   Cell,
@@ -10,7 +10,9 @@ import type {
   PlayerState,
   PublicMatchState,
   Unit,
+  WallPlacement,
 } from "./types";
+import { blockedEdges, wallEdges, wallInBounds, wallsClash } from "./walls";
 
 const size = (config: GameConfig) => ({ width: config.boardWidth, height: config.boardHeight });
 
@@ -51,7 +53,6 @@ function startingUnits(config: GameConfig, player: PlayerIndex): Unit[] {
     path: [],
     progressMs: 0,
     carrying: null,
-    targetBlockedAtMs: null,
   }));
 }
 
@@ -93,7 +94,7 @@ export function committedStep(unit: Unit): Cell | null {
 }
 
 function wallKeys(state: PublicMatchState): Set<string> {
-  return new Set(state.walls.map(cellKey));
+  return blockedEdges(state.walls);
 }
 
 function random(state: MatchState): number {
@@ -104,9 +105,9 @@ function random(state: MatchState): number {
 
 /**
  * Recomputes a unit's path toward its target. A unit that is already part-way
- * into the next cell finishes that step first, unless a wall now stands there.
+ * into the next cell finishes that step first, unless a wall now closes it.
  */
-function repath(config: GameConfig, state: MatchState, unit: Unit, blocked: Set<string>): void {
+function repath(config: GameConfig, unit: Unit, blocked: Set<string>): void {
   if (!unit.target) {
     // Keep only a step already in progress.
     unit.path = unit.progressMs > 0 && unit.path[0] ? [unit.path[0]] : [];
@@ -114,17 +115,16 @@ function repath(config: GameConfig, state: MatchState, unit: Unit, blocked: Set<
     return;
   }
   let committed = committedStep(unit);
-  // Walls cannot be placed on a committed step, but stay safe if one appears.
-  if (committed && blocked.has(cellKey(committed))) {
+  // Walls cannot close a step in progress, but stay safe if one appears.
+  if (committed && blocked.has(edgeKey(unit, committed))) {
     committed = null;
     unit.progressMs = 0;
   }
   const from = committed ?? { x: unit.x, y: unit.y };
   const rest = findPath(size(config), blocked, from, unit.target);
   if (rest === null) {
-    // The board is always connected, so this only happens when a wall now
-    // stands on the target itself. Stop and let the owner know.
-    if (blocked.has(cellKey(unit.target))) unit.targetBlockedAtMs = state.elapsedMs;
+    // Walls never split the board, so this should not happen. Stop rather
+    // than walk into a wall.
     unit.target = null;
     unit.path = committed ? [committed] : [];
   } else {
@@ -135,29 +135,37 @@ function repath(config: GameConfig, state: MatchState, unit: Unit, blocked: Set<
 
 function repathAll(config: GameConfig, state: MatchState): void {
   const blocked = wallKeys(state);
-  for (const unit of state.units) repath(config, state, unit, blocked);
+  for (const unit of state.units) repath(config, unit, blocked);
+}
+
+/**
+ * True if the wall would close a border along a home column. Home columns
+ * stay open from end to end, so a squad can always walk along its home.
+ * Walls between a home column and the next column are allowed.
+ */
+export function wallTouchesHome(config: GameConfig, wall: WallPlacement): boolean {
+  return wall.orientation === "horizontal" && (wall.x === 0 || wall.x + 1 === config.boardWidth - 1);
 }
 
 export function canPlaceWall(
   config: GameConfig,
   state: PublicMatchState,
   player: PlayerIndex,
-  at: Cell,
+  wall: WallPlacement,
 ): CommandResult {
   if (state.phase !== "playing") return { ok: false, reason: "not_playing" };
-  if (!inBounds(size(config), at)) return { ok: false, reason: "out_of_bounds" };
+  if (!wallInBounds(size(config), wall)) return { ok: false, reason: "out_of_bounds" };
   if (state.players[player].wallStock < 1) return { ok: false, reason: "no_stock" };
-  if (isAnyHomeCell(config, at)) return { ok: false, reason: "home_zone" };
-  if (state.walls.some((w) => sameCell(w, at))) return { ok: false, reason: "blocked" };
-  const occupied =
-    state.packages.some((p) => sameCell(p, at)) ||
-    state.units.some((u) => {
-      const stepping = committedStep(u);
-      return sameCell(u, at) || (stepping !== null && sameCell(stepping, at));
-    });
-  if (occupied) return { ok: false, reason: "occupied" };
+  if (wallTouchesHome(config, wall)) return { ok: false, reason: "home_zone" };
+  if (state.walls.some((w) => wallsClash(w, wall))) return { ok: false, reason: "blocked" };
+  const closing = new Set(wallEdges(wall).map(([a, b]) => edgeKey(a, b)));
+  const crossing = state.units.some((u) => {
+    const stepping = committedStep(u);
+    return stepping !== null && closing.has(edgeKey(u, stepping));
+  });
+  if (crossing) return { ok: false, reason: "unit_crossing" };
   const blocked = wallKeys(state);
-  blocked.add(cellKey(at));
+  for (const key of closing) blocked.add(key);
   if (!isConnected(size(config), blocked)) return { ok: false, reason: "would_split_board" };
   return { ok: true };
 }
@@ -203,19 +211,17 @@ export function applyCommand(
       if (!unit) return { ok: false, reason: "unknown_unit" };
       if (unit.owner !== player) return { ok: false, reason: "not_your_unit" };
       if (!inBounds(size(config), command.to)) return { ok: false, reason: "out_of_bounds" };
-      if (state.walls.some((w) => sameCell(w, command.to))) return { ok: false, reason: "blocked" };
       unit.target = { x: command.to.x, y: command.to.y };
-      unit.targetBlockedAtMs = null;
-      repath(config, state, unit, wallKeys(state));
+      repath(config, unit, wallKeys(state));
       return { ok: true };
     }
     case "placeWall": {
-      const check = canPlaceWall(config, state, player, command.at);
+      const wall = { x: command.at.x, y: command.at.y, orientation: command.orientation };
+      const check = canPlaceWall(config, state, player, wall);
       if (!check.ok) return check;
       state.players[player].wallStock -= 1;
       state.walls.push({
-        x: command.at.x,
-        y: command.at.y,
+        ...wall,
         owner: player,
         expiresAtMs: config.wall.lifetimeMs === null ? null : state.elapsedMs + config.wall.lifetimeMs,
       });
@@ -268,7 +274,7 @@ function moveUnits(config: GameConfig, state: MatchState, dtMs: number): void {
       // Plan the next step from the cell we just reached, carrying over leftover time.
       const leftover = unit.progressMs;
       unit.progressMs = 0;
-      repath(config, state, unit, blocked);
+      repath(config, unit, blocked);
       if (unit.path.length > 0) unit.progressMs = leftover;
     }
     if (unit.path.length === 0) unit.progressMs = 0;
@@ -313,10 +319,7 @@ function spawnPackages(config: GameConfig, state: MatchState): void {
       for (let x = center.x - r; x <= center.x + r; x++) {
         const cell = { x, y };
         if (!inBounds(size(config), cell) || isAnyHomeCell(config, cell)) continue;
-        const taken =
-          state.walls.some((w) => sameCell(w, cell)) ||
-          state.packages.some((p) => sameCell(p, cell)) ||
-          state.units.some((u) => sameCell(u, cell));
+        const taken = state.packages.some((p) => sameCell(p, cell)) || state.units.some((u) => sameCell(u, cell));
         if (!taken) candidates.push(cell);
       }
     }

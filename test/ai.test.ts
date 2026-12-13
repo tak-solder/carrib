@@ -43,7 +43,7 @@ describe("ControllerDriver", () => {
     const applied: Command[][] = [];
     driver.poll(0, observation, (c) => applied.push(c));
     driver.reset();
-    calls[0]!([{ type: "placeWall", at: { x: 5, y: 5 } }]);
+    calls[0]!([{ type: "placeWall", at: { x: 5, y: 5 }, orientation: "vertical" }]);
     await flush();
     expect(applied).toEqual([]);
   });

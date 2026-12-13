@@ -232,7 +232,7 @@ describe("messages", () => {
       b.send({ type: "command", command: { type: "move", unitId: "p0-u1", to: { x: 3, y: 3 } } });
       expect((await b.next("rejected")).reason).toBe("not_your_unit");
       b.clear();
-      b.send({ type: "command", command: { type: "placeWall", at: { x: 0, y: 0 } } });
+      b.send({ type: "command", command: { type: "placeWall", at: { x: 0, y: 0 }, orientation: "horizontal" } });
       expect((await b.next("rejected")).reason).toBe("home_zone");
 
       // Only the sender hears about a rejected command.

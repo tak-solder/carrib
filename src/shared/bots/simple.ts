@@ -1,7 +1,8 @@
 import type { Controller, Observation } from "../ai";
 import { canPlaceWall, homeColumn } from "../game";
 import { gridLine } from "../grid";
-import type { Cell, Command, PlayerIndex, PublicMatchState } from "../types";
+import type { Cell, Command, PlayerIndex, PublicMatchState, WallPlacement } from "../types";
+import { wallsAcross } from "../walls";
 
 const distance = (a: Cell, b: Cell) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
 
@@ -22,21 +23,33 @@ export interface SimpleBotMemory {
 /**
  * Where the bot would put a wall now, or `null`. It looks at each package and
  * each opponent unit that is not carrying anything, starting with the closest
- * pair. On the straight line from that unit to the package, it picks the cell
- * next to the package, and moves one cell toward the unit at a time while the
- * cell cannot take a wall. If no cell on the line can, it tries the next pair.
+ * pair. Along the straight line from the package to that unit, it closes the
+ * border next to the package, and moves one border toward the unit at a time
+ * while that border cannot take a wall. Each border can be closed by two
+ * walls, one reaching to each side; it tries the one reaching toward the
+ * unit's side first. If no border on the line can take a wall, it tries the
+ * next pair.
  */
-export function chooseWall(config: Observation["config"], you: PlayerIndex, match: PublicMatchState): Cell | null {
+export function chooseWall(
+  config: Observation["config"],
+  you: PlayerIndex,
+  match: PublicMatchState,
+): WallPlacement | null {
   if (match.players[you].wallStock < 1) return null;
   const opponents = match.units.filter((u) => u.owner !== you && u.carrying === null);
   const pairs = match.packages
     .flatMap((pkg) => opponents.map((unit) => ({ pkg, unit, d: distance(pkg, unit) })))
     .sort((a, b) => a.d - b.d);
   for (const { pkg, unit } of pairs) {
-    // Drop the package's own cell and the unit's cell.
-    const between = gridLine(pkg, unit).slice(1, -1);
-    const cell = between.find((c) => canPlaceWall(config, match, you, c).ok);
-    if (cell) return cell;
+    const line = gridLine(pkg, unit);
+    for (let i = 0; i + 1 < line.length; i++) {
+      const [low, high] = wallsAcross(line[i]!, line[i + 1]!);
+      // Which side of the border the unit is on, across the line's direction.
+      const across = low.orientation === "vertical" ? unit.y - line[i]!.y : unit.x - line[i]!.x;
+      const order = across < 0 ? [low, high] : [high, low];
+      const wall = order.find((w) => canPlaceWall(config, match, you, w).ok);
+      if (wall) return wall;
+    }
   }
   return null;
 }
@@ -60,7 +73,7 @@ export function decideSimple(
   const wall = wallReady ? chooseWall(config, you, match) : null;
   if (wall) {
     memory.lastWallAtMs = match.elapsedMs;
-    commands.push({ type: "placeWall", at: wall });
+    commands.push({ type: "placeWall", at: { x: wall.x, y: wall.y }, orientation: wall.orientation });
   }
   const own = match.units.filter((u) => u.owner === you);
   const claimed = new Set(own.filter((u) => u.target).map((u) => `${u.target!.x},${u.target!.y}`));

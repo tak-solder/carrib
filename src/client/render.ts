@@ -1,9 +1,11 @@
 import type { GameConfig } from "../shared/config";
 import { homeColumn } from "../shared/game";
-import type { Cell, PlayerIndex, PublicMatchState, Unit } from "../shared/types";
+import type { Cell, PlayerIndex, PublicMatchState, Unit, WallPlacement } from "../shared/types";
+import { wallSegment } from "../shared/walls";
 import { screenSize, toScreenCell, toScreenPoint, unitIndex, unitNumber } from "./view";
 
 export const CELL_SIZE = 48;
+const WALL_WIDTH = 7;
 
 const COLORS = {
   grid: "#d4d4d8",
@@ -14,7 +16,9 @@ const COLORS = {
   package: "#f59e0b",
   selection: "#111827",
   hover: "rgba(17, 24, 39, 0.15)",
-  wallPreview: "rgba(17, 24, 39, 0.35)",
+  wallPreview: "rgba(17, 24, 39, 0.45)",
+  wallPreviewFaint: "rgba(17, 24, 39, 0.18)",
+  wallRefused: "rgba(220, 38, 38, 0.5)",
 } as const;
 
 export interface RenderView {
@@ -23,7 +27,10 @@ export interface RenderView {
   match: PublicMatchState | null;
   you: PlayerIndex;
   selectedUnitId: string | null;
+  /** The cell under the pointer, highlighted outside wall mode. */
   hover: Cell | null;
+  /** The wall the pointer would place, and whether the game would take it. */
+  wallHover: { wall: WallPlacement; ok: boolean } | null;
   wallMode: boolean;
   /** Milliseconds since this snapshot arrived, used to animate movement. */
   sinceSnapshotMs: number;
@@ -92,15 +99,23 @@ export function render(ctx: CanvasRenderingContext2D, view: RenderView): void {
     ctx.setLineDash([]);
   }
 
-  if (view.hover) {
-    ctx.fillStyle = view.wallMode ? COLORS.wallPreview : COLORS.hover;
+  if (view.hover && !view.wallMode) {
+    ctx.fillStyle = COLORS.hover;
     fillCell(view.hover);
   }
 
-  for (const wall of match.walls) {
-    ctx.fillStyle = COLORS.wall[wall.owner];
-    fillCell(wall, 2);
-  }
+  /** Draws a wall as a thick line on the borders it closes. */
+  const strokeWall = (wall: WallPlacement, color: string, width: number) => {
+    const [a, b] = wallSegment(wall).map(at) as [Cell, Cell];
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+    ctx.stroke();
+    ctx.lineCap = "butt";
+  };
 
   for (const pkg of match.packages) {
     const c = centerOf(pkg);
@@ -124,6 +139,16 @@ export function render(ctx: CanvasRenderingContext2D, view: RenderView): void {
     ctx.stroke();
   }
   ctx.setLineDash([]);
+
+  for (const wall of match.walls) strokeWall(wall, COLORS.wall[wall.owner], WALL_WIDTH);
+
+  // Where a wall would go. Right-click places one without wall mode, so show
+  // it faintly outside wall mode too, but only where it can go.
+  if (view.wallHover && match.phase === "playing") {
+    const { wall, ok } = view.wallHover;
+    if (view.wallMode) strokeWall(wall, ok ? COLORS.wallPreview : COLORS.wallRefused, WALL_WIDTH);
+    else if (ok) strokeWall(wall, COLORS.wallPreviewFaint, WALL_WIDTH);
+  }
 
   const radius = CELL_SIZE * 0.32;
   for (const unit of match.units) {
