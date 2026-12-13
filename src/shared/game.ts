@@ -216,8 +216,7 @@ export function applyCommand(
         x: command.at.x,
         y: command.at.y,
         owner: player,
-        expiresAtMs:
-          config.wall.lifetimeMs === null ? null : state.elapsedMs + config.wall.lifetimeMs,
+        expiresAtMs: config.wall.lifetimeMs === null ? null : state.elapsedMs + config.wall.lifetimeMs,
       });
       repathAll(config, state);
       return { ok: true };

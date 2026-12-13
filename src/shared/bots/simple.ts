@@ -63,9 +63,7 @@ export function decideSimple(
     commands.push({ type: "placeWall", at: wall });
   }
   const own = match.units.filter((u) => u.owner === you);
-  const claimed = new Set(
-    own.filter((u) => u.target).map((u) => `${u.target!.x},${u.target!.y}`),
-  );
+  const claimed = new Set(own.filter((u) => u.target).map((u) => `${u.target!.x},${u.target!.y}`));
   const home = homeColumn(config, you);
   for (const unit of own) {
     if (unit.carrying !== null) {

@@ -140,7 +140,7 @@ describe("walls", () => {
     state.players[0].wallStock = 0;
     state.players[1].wallStock = 0;
     // Player 0 keeps all three units at home, player 1 moves them out.
-    for (const u of state.units.filter((u) => u.owner === 1)) u.x = 7;
+    for (const u of state.units.filter((each) => each.owner === 1)) u.x = 7;
     step(cfg, state, cfg.wall.regenMs / 3);
     expect(state.players[0].wallStock).toBe(1);
     expect(state.players[1].wallStock).toBe(0);
@@ -182,7 +182,9 @@ describe("protocol", () => {
       type: "command",
       command: { type: "placeWall", at: { x: 1, y: 2 } },
     });
-    expect(parseClientMessage('{"type":"command","command":{"type":"move","unitId":"p0-u0","to":{"x":1.5,"y":2}}}')).toBeNull();
+    expect(
+      parseClientMessage('{"type":"command","command":{"type":"move","unitId":"p0-u0","to":{"x":1.5,"y":2}}}'),
+    ).toBeNull();
     expect(parseClientMessage("not json")).toBeNull();
   });
 });
