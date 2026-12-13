@@ -128,6 +128,7 @@ function startGame(room: string, playerId: string): void {
   let connected: [boolean, boolean] = [false, false];
   let rematchVotes: [boolean, boolean] = [false, false];
   let bots: [boolean, boolean] = [false, false];
+  let disconnectForfeit: Extract<ServerMessage, { type: "state" }>["disconnectForfeit"] = null;
   let snapshotAt = performance.now();
   let selectedIndex = 0;
   let wallMode = false;
@@ -215,6 +216,7 @@ function startGame(room: string, playerId: string): void {
           connected = message.connected;
           rematchVotes = message.rematchVotes;
           bots = message.bots;
+          disconnectForfeit = message.disconnectForfeit;
           snapshotAt = performance.now();
           break;
         case "rejected":
@@ -290,10 +292,11 @@ function startGame(room: string, playerId: string): void {
     if (match?.phase === "countdown") {
       // Before the match: clicking a unit selects it, clicking a free cell of
       // your home row puts the selected unit there and moves on to the next.
-      if (clicked >= 0) {
+      // Clicking the selected unit itself keeps it where it is.
+      if (clicked >= 0 && clicked !== selectedIndex) {
         selectedIndex = clicked;
       } else if (unit && config && you !== null) {
-        sendCommand({ type: "placeUnit", unitId: unit.id, at: cell });
+        if (clicked < 0) sendCommand({ type: "placeUnit", unitId: unit.id, at: cell });
         // Move on in the order of the numbers drawn on the squads.
         const next = (unitNumber(config, you, unitIndex(unit.id)) % units.length) + 1;
         const wanted = unitIndexForNumber(config, you, next);
@@ -334,7 +337,7 @@ function startGame(room: string, playerId: string): void {
         ? ""
         : bots[opponent]
           ? " ・ 相手はボットです"
-          : !match && !connected[opponent]
+          : (!match || match.phase === "finished") && !connected[opponent]
             ? " ・ 相手にこのページのURLを送ってください"
             : "";
     for (const p of [0, 1] as const) $(`bot-${p}`).hidden = !bots[p];
@@ -344,15 +347,37 @@ function startGame(room: string, playerId: string): void {
     if (notice && now < notice.until) return notice.text;
     if (!match) return connected[0] && connected[1] ? "" : "相手の参加を待っています…";
     const opponent = you === 0 ? 1 : 0;
-    if (!connected[opponent]) return "相手の接続が切れています";
+    if (match.phase === "finished") {
+      // Show the result even when the opponent has already left.
+      const result =
+        match.winner === "draw"
+          ? "引き分け"
+          : match.winner === you
+            ? match.forfeitedBy === opponent
+              ? "あなたの勝ち（相手の接続が切れたため）"
+              : "あなたの勝ち"
+            : match.forfeitedBy === you
+              ? "あなたの負け（接続が切れていたため）"
+              : "あなたの負け";
+      // A forfeit already says the opponent left.
+      const waiting = !connected[opponent]
+        ? match.forfeitedBy === opponent
+          ? ""
+          : "（相手は退出しました）"
+        : you !== null && rematchVotes[you]
+          ? "（相手を待っています）"
+          : "";
+      return `${result}${waiting}`;
+    }
+    if (!connected[opponent]) {
+      if (disconnectForfeit?.slot !== opponent) return "相手の接続が切れています";
+      // Count down from the last snapshot; the room sends one every tick.
+      const seconds = Math.ceil(Math.max(0, disconnectForfeit.remainingMs - (now - snapshotAt)) / 1000);
+      return `相手の接続が切れています ・ あと ${seconds} 秒戻らなければあなたの勝ち`;
+    }
     if (match.phase === "countdown") {
       const seconds = Math.ceil(match.countdownRemainingMs / 1000);
       return `自陣（下の列）のマスをクリックして小隊を置く ・ 開始まで ${seconds}`;
-    }
-    if (match.phase === "finished") {
-      const result = match.winner === "draw" ? "引き分け" : match.winner === you ? "あなたの勝ち" : "あなたの負け";
-      const waiting = you !== null && rematchVotes[you] ? "（相手を待っています）" : "";
-      return `${result}${waiting}`;
     }
     return wallMode ? "壁モード: 置くマスをクリック（Esc で戻る）" : "";
   };

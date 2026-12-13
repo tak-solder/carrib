@@ -16,7 +16,12 @@ function unit(state: MatchState, id: string) {
   return found;
 }
 
-const status = (): RoomStatus => ({ connected: [true, true], rematchVotes: [false, false], bots: [false, false] });
+const status = (): RoomStatus => ({
+  connected: [true, true],
+  rematchVotes: [false, false],
+  bots: [false, false],
+  disconnectForfeit: null,
+});
 
 const observe = (): Observation => ({ config, you: 1, match: toPublicState(createMatch(config, 1), 1) });
 

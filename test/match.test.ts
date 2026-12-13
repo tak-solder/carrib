@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_CONFIG, type GameConfig } from "../src/shared/config";
-import { boardCenter, createMatch, isAnyHomeCell, step } from "../src/shared/game";
+import { boardCenter, createMatch, forfeit, isAnyHomeCell, step } from "../src/shared/game";
 import type { MatchState } from "../src/shared/types";
 import { playing } from "./helpers";
 
@@ -44,6 +44,36 @@ describe("match clock", () => {
     win.state.players[0].score = 1;
     step(win.cfg, win.state, win.cfg.matchDurationMs);
     expect(win.state.winner).toBe(0);
+  });
+
+  it("ends a forfeited match with the other player winning, whatever the score", () => {
+    const { cfg, state } = playing();
+    state.players[1].score = 5;
+    state.units[0]!.target = { x: 5, y: 5 };
+    state.units[0]!.path = [{ x: 1, y: state.units[0]!.y }];
+    forfeit(state, 1);
+    expect(state.phase).toBe("finished");
+    expect(state.winner).toBe(0);
+    expect(state.forfeitedBy).toBe(1);
+    expect(state.units.every((u) => u.target === null && u.path.length === 0)).toBe(true);
+    const after = structuredClone(state);
+    step(cfg, state, 10_000);
+    forfeit(state, 0);
+    expect(state).toEqual(after);
+  });
+
+  it("can end a match during the countdown", () => {
+    const state = createMatch(DEFAULT_CONFIG, 1);
+    forfeit(state, 0);
+    expect(state.phase).toBe("finished");
+    expect(state.winner).toBe(1);
+    expect(state.countdownRemainingMs).toBe(0);
+  });
+
+  it("leaves forfeitedBy unset when time runs out", () => {
+    const { cfg, state } = playing();
+    step(cfg, state, cfg.matchDurationMs);
+    expect(state.forfeitedBy).toBeNull();
   });
 });
 

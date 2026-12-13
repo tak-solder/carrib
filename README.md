@@ -2,7 +2,7 @@
 
 A real-time 1v1 browser game prototype that runs on Cloudflare Workers and Durable Objects.
 
-Each player commands three squads on a grid. Squads pick up packages that appear near the center and carry them back to their home column to score. Players can also drop walls to force the other side to take the long way around. The player with more points after three minutes wins.
+Each player commands three squads on a grid. Squads pick up packages that appear near the center and carry them back to their home column to score. Players can also drop walls to force the other side to take the long way around. The player with more points after three minutes wins. In a match between two people, a player who alone stays disconnected for 15 seconds loses (`disconnectForfeitMs`); nothing happens while both are disconnected.
 
 This is an early prototype. Rules and numbers are still being tuned.
 

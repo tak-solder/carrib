@@ -144,6 +144,34 @@ describe("reconnecting", () => {
     await a.next("state", (m) => m.connected[1]);
   });
 
+  it(
+    "makes a player who alone stays disconnected lose once the limit passes",
+    async () => {
+      const room = newRoom();
+      const { a, b } = await startMatch(room);
+      await b.close();
+      const counting = await a.next("state", (m) => m.disconnectForfeit !== null);
+      expect(counting.disconnectForfeit?.slot).toBe(1);
+      expect(counting.disconnectForfeit?.remainingMs).toBeLessThanOrEqual(DEFAULT_CONFIG.disconnectForfeitMs);
+      const over = await a.next(
+        "state",
+        (m) => m.match?.phase === "finished",
+        DEFAULT_CONFIG.disconnectForfeitMs + 5_000,
+      );
+      expect(over.match?.winner).toBe(0);
+      expect(over.match?.forfeitedBy).toBe(1);
+      expect(over.disconnectForfeit).toBeNull();
+
+      // Coming back afterwards shows them the result instead of a new match.
+      const back = await join(room, player("b"));
+      expect((await back.next("welcome")).you).toBe(1);
+      const seen = await back.next("state");
+      expect(seen.match?.phase).toBe("finished");
+      expect(seen.match?.forfeitedBy).toBe(1);
+    },
+    DEFAULT_CONFIG.disconnectForfeitMs + 15_000,
+  );
+
   it("keeps a running match for a while after everyone has left, so a reload can rejoin it", async () => {
     const room = newRoom();
     const { a, b } = await startMatch(room);
