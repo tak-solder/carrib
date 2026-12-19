@@ -1,106 +1,116 @@
 # carrib
 
-A real-time 1v1 browser game prototype that runs on Cloudflare Workers and Durable Objects.
+Cloudflare Workers と Durable Objects で動く、リアルタイム 1 対 1 のブラウザゲームの試作です。
 
-Each player commands three squads on a grid. Squads pick up packages that appear near the center and carry them back to their home column to score. Players can also drop walls to force the other side to take the long way around. The player with more points after three minutes wins. In a match between two people, a player who alone stays disconnected for 15 seconds loses (`disconnectForfeitMs`); nothing happens while both are disconnected.
+各プレイヤーは盤上の 3 つの小隊を動かします。小隊は中央付近に出てくる荷物を拾い、自陣まで運ぶと得点になります。壁を置いて相手に遠回りをさせることもできます。3 分たった時点で得点の多い方が勝ちです。人どうしの対戦では、片方だけが 15 秒続けて切断していると、そのプレイヤーの負けになります（`disconnectForfeitMs`）。両方とも切断している間は何も起きません。
 
-This is an early prototype. Rules and numbers are still being tuned.
+まだ初期の試作で、ルールや数値は調整中です。
 
-## How to play
+## 遊び方
 
-1. Open the page and press **部屋を作る** (create room).
-2. Open the same URL in a second tab or send it to a friend.
-3. Once both players are in, a 5-second countdown starts. During it, each player picks the starting cells of their squads in their own home row. Squads you do not move stay in the middle of the row. Neither player sees the other's placement until the match starts.
+1. ページを開いて **部屋を作る** を押します。
+2. 同じ URL を別のタブで開くか、友だちに送ります。
+3. 2 人がそろうと 5 秒のカウントダウンが始まります。その間に、各プレイヤーは自陣の行の中から小隊の開始マスを選びます。動かさなかった小隊は行の真ん中に置かれます。相手の配置は試合が始まるまで見えません。
 
-Controls (PC only):
+盤面はプレイヤーごとに回転して表示され、自分の陣地がいちばん下の行、相手の陣地がいちばん上の行になります。
 
-- Each player sees the board turned so that their own home is the bottom row and the opponent's is the top row.
-- `1` / `2` / `3` or click one of your squads to select it.
-- During the countdown, click a cell of your home row to put the selected squad there. The next squad is selected after each placement.
-- Left-click a cell to send the selected squad there. Squads pick up a package when they walk over it. Hold Shift to send it onto a cell where another of your squads stands.
-- Right-click within 0.2 cells of a grid line, or press `W` and then left-click anywhere, to place a wall. The wall goes on the grid line nearest to the pointer, covers the border next to the pointer and reaches toward the pointer's half. A preview shows where it would go: outside wall mode only near a line, where right-click works.
-- Deliver a package to your home row to score. With a carrying squad selected, clicking any of your home cells sends it there, even one where another squad stands.
+操作（PC）:
 
-Wall rules:
+- `1` / `2` / `3` を押すか、自分の小隊をクリックして選びます。
+- カウントダウン中は、自陣の行のマスをクリックすると、選んでいる小隊をそこに置きます。置くたびに次の小隊が選ばれます。
+- マスを左クリックすると、選んでいる小隊がそこへ向かいます。小隊は荷物のあるマスを通ると荷物を拾います。Shift を押しながらクリックすると、自分の別の小隊がいるマスにも向かわせられます。
+- 格子の線から 0.2 マス以内で右クリックするか、`W` を押してから好きな場所を左クリックすると、壁を置けます。壁はポインターにいちばん近い格子の線に置かれ、ポインターの隣の境界をふさぎ、ポインターのある側の半分へ伸びます。置く場所は予告で表示されます。壁モードでないときは、右クリックが効く線の近くでだけ表示されます。
+- 荷物を自陣の行まで運ぶと得点です。荷物を持った小隊を選んでいるときは、自陣のどのマスをクリックしてもそこへ向かいます。別の小隊がいるマスでもかまいません。
 
-- Walls lie on the borders between cells and are two cells long, as in Quoridor. Squads cannot cross them.
-- Walls cannot overlap or cross each other. They may touch end to end or meet in a T.
-- Walls cannot run along a home row, so a squad can always walk along its home. A wall between a home row and the row next to it is fine.
-- A wall cannot close the border a squad is crossing at that moment. Squads and packages on the cells next to a wall do not matter.
-- A wall that would split the board into separate areas is refused.
-- Each player starts with one wall and regains one every 15 seconds, up to 5 in stock.
-- A wall disappears 30 seconds after it is placed (`wall.lifetimeMs`; `null` keeps walls). It fades over its last 5 seconds but stays visible until it is gone.
-- The more of your squads stand in your home column, the faster walls come back, up to twice as fast with all three there (one every 7.5 seconds).
+操作（スマホ・タブレット）:
 
-## Development
+- 自分の小隊に触れて行き先のマスまでなぞり、指を離すとそこへ向かいます。なぞっている間は行き先のマスが光り、小隊からそこまで線が出ます。
+- カウントダウン中は、同じようになぞって小隊を自陣の行のマスに置きます。
+- タップはクリックと同じです。小隊をタップして選び、マスをタップしてそこへ向かわせることもできます。
+- 壁を置くには、小隊のいない所から、置きたい境界の線に沿ってなぞります。いちばん近い格子の線に 2 マス分の予告が出て、指を離すとそこに置かれます。予告が赤いときは置けない場所で、指を離しても何も置かれず、置けない理由が画面に表示されます。
+- 一度に使える指は 1 本です。ペンでも同じように操作できます。
+- 荷物を自陣の行まで運ぶと得点になるのは PC と同じです。
 
-Requirements: pnpm and Node.js 22.23 or later in the 22 line, 24.22 or later in the 24 line, or 26.12 or later in the 26 line (what cf supports). Node 23, 25 and 26 before 26.12 are not supported.
+壁のルール:
 
-The project uses [cf](https://developers.cloudflare.com/cf/), the Cloudflare CLI. Its settings live in `cloudflare.config.ts`. `cf build` and `cf dev` run [Vite](https://vite.dev/) (`vite.config.ts`): Vite bundles the browser client from `index.html`, and `@cloudflare/vite-plugin` builds the Worker.
+- 壁はマスとマスの間の境界に置かれ、コリドールと同じく 2 マス分の長さです。小隊は壁を越えられません。
+- 壁どうしは重ねたり交差させたりできません。端と端をつなげたり、T 字に突き当てたりするのはかまいません。
+- 自陣の行に沿う壁は置けないので、小隊はいつでも自陣の行を歩けます。自陣の行とその隣の行の間に置く壁はかまいません。
+- 小隊がちょうど通っている境界をふさぐ壁は置けません。壁の隣のマスにいる小隊や荷物は関係ありません。
+- 盤面を行き来できない区域に分けてしまう壁は置けません。
+- 各プレイヤーは壁 1 枚を持って始まり、15 秒ごとに 1 枚ずつ回復します。手持ちは最大 5 枚です。
+- 壁は置いてから 30 秒で消えます（`wall.lifetimeMs`、`null` にすると消えません）。最後の 5 秒で薄くなっていきますが、消えるまでは見えています。
+- 自陣の行にいる自分の小隊が多いほど、壁の回復が早くなります。3 つともいると最大の 2 倍の速さ（7.5 秒に 1 枚）になります。
+
+## 開発
+
+必要なもの: pnpm と Node.js。Node.js は 22 系なら 22.23 以降、24 系なら 24.22 以降、26 系なら 26.12 以降です（cf が対応している範囲）。Node 23、25、26.12 より前の 26 には対応していません。
+
+Cloudflare の CLI である [cf](https://developers.cloudflare.com/cf/) を使います。設定は `cloudflare.config.ts` にあります。`cf build` と `cf dev` は [Vite](https://vite.dev/)（`vite.config.ts`）を動かします。Vite が `index.html` からブラウザ用のクライアントをまとめ、`@cloudflare/vite-plugin` が Worker をビルドします。
 
 ```sh
 pnpm install
-pnpm dev            # `cf dev`: Vite dev server with the Worker, reloads on change
-pnpm test           # all tests (pnpm test:rules / pnpm test:worker for one group)
+pnpm dev            # `cf dev`: Worker 込みの Vite 開発サーバー。変更すると再読み込み
+pnpm test           # すべてのテスト（片方だけなら pnpm test:rules / pnpm test:worker）
 pnpm typecheck
 pnpm lint           # oxlint
-pnpm format         # oxfmt (pnpm format:check only reports)
-pnpm build          # `cf build` into .cloudflare/output
+pnpm format         # oxfmt（pnpm format:check は報告だけ）
+pnpm build          # `cf build` で .cloudflare/output に出力
 ```
 
-`cf dev` runs Durable Objects locally, so two browser tabs on `localhost:8787` can play each other without a Cloudflare account.
+`cf dev` は Durable Objects をローカルで動かすので、Cloudflare のアカウントがなくても、`localhost:8787` を開いた 2 つのタブで対戦できます。
 
-### Tests
+### テスト
 
-- `test/*.test.ts` are rule tests for the pure simulation in `src/shared`. They are fast and need nothing else.
-- `test/worker/` runs inside workerd through `@cloudflare/vitest-plugin`, which reads `cloudflare.config.ts`. The tests call the real Worker and `MatchRoom` Durable Object and talk to them over WebSockets.
+- `test/*.test.ts` は、`src/shared` にある純粋なシミュレーションのルールのテストです。速く、ほかに何もいりません。
+- `test/worker/` は `@cloudflare/vitest-plugin` を通して workerd の中で動きます。このプラグインは `cloudflare.config.ts` を読みます。テストは本物の Worker と `MatchRoom` Durable Object を呼び出し、WebSocket でやり取りします。
 
-Every pull request runs lint, format check, type check, tests and a build in GitHub Actions (`.github/workflows/ci.yml`).
+プルリクエストごとに、GitHub Actions（`.github/workflows/ci.yml`）で lint、フォーマットのチェック、型チェック、テスト、ビルドが走ります。
 
-## Deploying
+## デプロイ
 
-Deploys live in their own workflow, `.github/workflows/deploy.yml`. When the CI workflow passes for a push to `main`, it starts and:
+デプロイは専用のワークフロー `.github/workflows/deploy.yml` で行います。`main` への push で CI のワークフローが成功すると、このワークフローが始まり、次のことをします。
 
-1. runs `cf build` on the commit CI checked,
-2. applies D1 migrations from `migrations/` (skipped while that folder has no `.sql` files),
-3. runs `cf deploy --prebuilt`.
+1. CI がチェックしたコミットで `cf build` を実行する
+2. `migrations/` にある D1 のマイグレーションを適用する（このフォルダに `.sql` ファイルがない間は飛ばす）
+3. `cf deploy --prebuilt` を実行する
 
-If CI fails, nothing is deployed. If `main` has moved on by the time a deploy starts, that older commit is skipped so production never goes back.
+CI が失敗したときは何もデプロイされません。デプロイが始まる時点で `main` がもう先に進んでいたら、その古いコミットは飛ばすので、本番が前の版に戻ることはありません。
 
-Pull requests never deploy and never see the Cloudflare secrets, including pull requests from forks. Until the secrets below exist, the deploy job only prints a warning and skips.
+プルリクエストではデプロイは行われず、Cloudflare のシークレットも見えません。フォークからのプルリクエストも同じです。下のシークレットを登録するまでは、デプロイのジョブは警告を出して飛ばすだけです。
 
-### One-time setup
+### 最初に 1 回だけ行う設定
 
-1. Create a Cloudflare API token (Cloudflare dashboard → My Profile → API Tokens). The "Edit Cloudflare Workers" template covers Workers deploys; add **Account → D1 → Edit** for migrations. Limit it to your account.
-2. In the GitHub repository settings (Secrets and variables → Actions), add the repository secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
+1. Cloudflare の API トークンを作ります（Cloudflare のダッシュボード → My Profile → API Tokens）。Workers のデプロイは「Edit Cloudflare Workers」のテンプレートで足ります。マイグレーション用に **Account → D1 → Edit** を足してください。対象は自分のアカウントだけに絞ります。
+2. GitHub のリポジトリ設定（Secrets and variables → Actions）で、リポジトリのシークレット `CLOUDFLARE_API_TOKEN` と `CLOUDFLARE_ACCOUNT_ID` を登録します。
 
-### Adding D1
+### D1 を追加する
 
-1. Create the database once: `pnpm exec cf d1 create --name <name>` (signed in with `cf auth login`). Note the database ID it prints.
-2. Add the ID as the repository **variable** `D1_DATABASE_ID` (Secrets and variables → Actions → Variables).
-3. Add a binding in `cloudflare.config.ts`, for example `DB: bindings.d1({ name: "<name>" })` under `worker.env`.
-4. Create migrations with `pnpm db:migration:new <what-it-does>`, which writes `migrations/0001_<what-it-does>.sql`.
+1. データベースを 1 回だけ作ります: `pnpm exec cf d1 create --name <name>`（`cf auth login` でサインインした状態で）。表示されるデータベース ID を控えておきます。
+2. その ID をリポジトリの**変数** `D1_DATABASE_ID` として登録します（Secrets and variables → Actions → Variables）。
+3. `cloudflare.config.ts` にバインディングを足します。たとえば `worker.env` の下に `DB: bindings.d1({ name: "<name>" })` を書きます。
+4. `pnpm db:migration:new <what-it-does>` でマイグレーションを作ります。`migrations/0001_<what-it-does>.sql` が書き出されます。
 
-The next push to `main` applies new migrations before deploying the code that uses them.
+次に `main` へ push したとき、新しいマイグレーションが、それを使うコードのデプロイより先に適用されます。
 
-## Project layout
+## ファイル構成
 
-| Path                       | What it holds                                                                                |
-| -------------------------- | -------------------------------------------------------------------------------------------- |
-| `src/shared/config.ts`     | All tunable rules (board size, speeds, wall stock, match length)                             |
-| `src/shared/game.ts`       | The simulation: `createMatch`, `applyCommand`, `step`                                        |
-| `src/shared/types.ts`      | Game state and the `Command` type players send                                               |
-| `src/shared/protocol.ts`   | WebSocket messages and input validation                                                      |
-| `src/shared/ai.ts`         | The `Controller` interface for AI opponents and the driver that asks them for decisions      |
-| `src/shared/bots/`         | Built-in bots (`simple.ts`: a rule bot that fetches packages and walls off the opponent)     |
-| `src/worker/`              | Worker entry point and the `MatchRoom` Durable Object (one per room)                         |
-| `src/worker/seats.ts`      | Who sits in each seat (a person or an AI) and when seats are freed                           |
-| `src/worker/rate-limit.ts` | Per-socket message rate limit                                                                |
-| `index.html`               | The page. Vite bundles it with `src/client/`                                                 |
-| `src/client/`              | Browser client (Canvas 2D). `view.ts` turns the board so each player's home is at the bottom |
+| パス                       | 中身                                                                                    |
+| -------------------------- | --------------------------------------------------------------------------------------- |
+| `src/shared/config.ts`     | 調整できるルールすべて（盤面の大きさ、速さ、壁の手持ち、試合時間）                      |
+| `src/shared/game.ts`       | シミュレーション本体: `createMatch`、`applyCommand`、`step`                             |
+| `src/shared/types.ts`      | ゲームの状態と、プレイヤーが送る `Command` 型                                           |
+| `src/shared/protocol.ts`   | WebSocket のメッセージと入力の検証                                                      |
+| `src/shared/ai.ts`         | AI 対戦相手の `Controller` インターフェースと、AI に判断を求めるドライバー              |
+| `src/shared/bots/`         | 組み込みのボット（`simple.ts`: 荷物を取りに行き、相手を壁でふさぐルールベースのボット） |
+| `src/worker/`              | Worker のエントリーポイントと `MatchRoom` Durable Object（部屋ごとに 1 つ）             |
+| `src/worker/seats.ts`      | 各席に誰が座っているか（人か AI か）と、席を空けるタイミング                            |
+| `src/worker/rate-limit.ts` | ソケットごとのメッセージ数の制限                                                        |
+| `index.html`               | ページ本体。Vite が `src/client/` と一緒にまとめます                                    |
+| `src/client/`              | ブラウザのクライアント（Canvas 2D）。`view.ts` が盤面を回して、自陣を下に向けます       |
 
-The server is authoritative. Browsers only send commands (`move` a squad to a cell, `placeWall` on a cell), and the Durable Object validates them, runs the simulation and broadcasts snapshots. AI opponents produce the same commands: a seat can hold a person or an AI, and the room asks the AI for a decision at an interval set by its difficulty (`aiDecisionIntervalMs` in `src/shared/config.ts`) without pausing the match.
+正しい状態はサーバーが持ちます。ブラウザが送るのはコマンド（小隊をマスへ動かす `move`、マスに壁を置く `placeWall`）だけで、Durable Object がそれを検証し、シミュレーションを進めて、スナップショットを配信します。AI 対戦相手も同じコマンドを出します。席には人と AI のどちらでも座れ、部屋は試合を止めずに、難易度で決まる間隔（`src/shared/config.ts` の `aiDecisionIntervalMs`）で AI に判断を求めます。
 
-## Playing against the bot
+## ボットと対戦する
 
-There is no button for it yet. Open a new room with `opponent=bot` added to the URL, for example `http://localhost:8787/?room=TEST1&opponent=bot`. The match starts right away against the simple bot. This only works for a room nobody is in yet.
+まだボタンはありません。URL に `opponent=bot` を足して新しい部屋を開きます。たとえば `http://localhost:8787/?room=TEST1&opponent=bot` です。すぐにシンプルなボットとの試合が始まります。まだ誰もいない部屋でしか使えません。
