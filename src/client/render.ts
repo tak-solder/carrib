@@ -21,6 +21,7 @@ const COLORS = {
   wallPreview: "rgba(17, 24, 39, 0.45)",
   wallPreviewFaint: "rgba(17, 24, 39, 0.18)",
   wallRefused: "rgba(220, 38, 38, 0.5)",
+  dragTarget: ["rgba(59, 130, 246, 0.35)", "rgba(239, 68, 68, 0.35)"],
 } as const;
 
 export interface RenderView {
@@ -34,6 +35,12 @@ export interface RenderView {
   /** The wall the pointer would place, and whether the game would take it. */
   wallHover: { wall: WallPlacement; ok: boolean } | null;
   wallMode: boolean;
+  /**
+   * A squad being dragged with a finger and the board cell under the finger,
+   * which is where it goes when the finger lifts. `target` is `null` with the
+   * finger off the board, where letting go does nothing.
+   */
+  drag: { unitId: string; target: Cell | null } | null;
   /** Milliseconds since this snapshot arrived, used to animate movement. */
   sinceSnapshotMs: number;
 }
@@ -101,7 +108,7 @@ export function render(ctx: CanvasRenderingContext2D, view: RenderView): void {
     ctx.setLineDash([]);
   }
 
-  if (view.hover && !view.wallMode) {
+  if (view.hover && !view.wallMode && !view.drag) {
     ctx.fillStyle = COLORS.hover;
     fillCell(view.hover);
   }
@@ -162,6 +169,26 @@ export function render(ctx: CanvasRenderingContext2D, view: RenderView): void {
     else if (ok) strokeWall(wall, COLORS.wallPreviewFaint, WALL_WIDTH);
   }
 
+  // The cell a dragged squad is headed for. The finger covers the cell
+  // itself, so a line from the squad to it shows the way too.
+  const dragged = view.drag && match.units.find((u) => u.id === view.drag?.unitId);
+  if (dragged && view.drag?.target) {
+    const target = view.drag.target;
+    const s = toScreenCell(config, you, target);
+    ctx.fillStyle = COLORS.dragTarget[dragged.owner];
+    fillCell(target);
+    ctx.strokeStyle = COLORS.unit[dragged.owner];
+    ctx.lineWidth = 3;
+    ctx.strokeRect(s.x * CELL_SIZE + 1.5, s.y * CELL_SIZE + 1.5, CELL_SIZE - 3, CELL_SIZE - 3);
+    const from = centerOf(unitDrawPosition(config, dragged, animate));
+    const to = centerOf(target);
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(from.x, from.y);
+    ctx.lineTo(to.x, to.y);
+    ctx.stroke();
+  }
+
   const radius = CELL_SIZE * 0.32;
   for (const unit of match.units) {
     const c = centerOf(unitDrawPosition(config, unit, animate));
@@ -176,7 +203,7 @@ export function render(ctx: CanvasRenderingContext2D, view: RenderView): void {
     }
     if (unit.owner === you) {
       ctx.fillStyle = "#ffffff";
-      ctx.font = "bold 13px system-ui, sans-serif";
+      ctx.font = "bold 15px system-ui, sans-serif";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillText(String(unitNumber(config, you, unitIndex(unit.id))), c.x, c.y);

@@ -8,16 +8,20 @@ import {
   type ServerMessage,
 } from "../shared/protocol";
 import type { Cell, Command, CommandRejection, PlayerIndex, PublicMatchState, WallPlacement } from "../shared/types";
-import { CELL_SIZE, render } from "./render";
+import { CELL_SIZE, render, unitDrawPosition } from "./render";
 import {
   fromScreenCell,
+  grabbedUnit,
+  isTap,
   nearBorder,
   rightClickWall,
   screenSize,
+  toScreenPoint,
   unitIndex,
   unitIndexForNumber,
   unitNumber,
   wallAtScreenPoint,
+  wallFromStroke,
 } from "./view";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -129,6 +133,7 @@ function startGame(room: string, playerId: string): void {
 
   const canvas = $<HTMLCanvasElement>("board");
   const ctx = canvas.getContext("2d")!;
+  const pixelRatio = Math.min(Math.max(window.devicePixelRatio || 1, 1), 3);
   const status = $("status");
   const rematch = $<HTMLButtonElement>("rematch");
 
@@ -144,6 +149,14 @@ function startGame(room: string, playerId: string): void {
   let wallMode = false;
   /** The pointer on the board, as a screen point in cell units. */
   let pointer: Cell | null = null;
+  /** "mouse", "touch" or "pen": what last pressed on the board. */
+  let lastPointerType = matchMedia("(pointer: coarse)").matches ? "touch" : "mouse";
+  /**
+   * The finger on the board, if any: where it started and is now (screen,
+   * cell units), whether it has moved far enough to be a drag, and the squad
+   * it grabbed, or `null` when it draws a wall.
+   */
+  let touch: { pointerId: number; start: Cell; current: Cell; moved: boolean; unitId: string | null } | null = null;
   let notice: { text: string; until: number } | null = null;
   /** Fatal message shown instead of the normal status. */
   let stopped: string | null = null;
@@ -199,8 +212,11 @@ function startGame(room: string, playerId: string): void {
           // A reconnect keeps the current selection.
           if (you === null) selectedIndex = unitIndexForNumber(config, message.you, 1);
           you = message.you;
-          canvas.width = screenSize(config).cols * CELL_SIZE;
-          canvas.height = screenSize(config).rows * CELL_SIZE;
+          // Draw at the screen's pixel density, so the board stays sharp when
+          // CSS shrinks it to fit a phone.
+          canvas.width = Math.round(screenSize(config).cols * CELL_SIZE * pixelRatio);
+          canvas.height = Math.round(screenSize(config).rows * CELL_SIZE * pixelRatio);
+          canvas.style.maxWidth = `${screenSize(config).cols * CELL_SIZE}px`;
           document.querySelectorAll("#hud .player").forEach((el) => el.classList.remove("you"));
           document.querySelector(`#hud .p${you}`)?.classList.add("you");
           break;
@@ -287,17 +303,25 @@ function startGame(room: string, playerId: string): void {
   });
   canvas.addEventListener("contextmenu", (event) => {
     event.preventDefault();
+    // A long press on a touch screen opens this too; walls there are drawn instead.
+    if (lastPointerType !== "mouse") return;
     // Only near a border, where the preview shows; wall mode places anywhere.
     const point = pointAt(event);
     if (point && config && you !== null) placeWall(rightClickWall(config, you, point));
   });
   canvas.addEventListener("click", (event) => {
+    // A tap also fires a click; the touch handlers below already dealt with it.
+    if (lastPointerType !== "mouse") return;
     if (wallMode) {
       placeWall(wallAtPoint(pointAt(event)));
       wallMode = false;
       return;
     }
-    const cell = cellAtPoint(pointAt(event));
+    pressCell(cellAtPoint(pointAt(event)), event.shiftKey);
+  });
+
+  /** What a click, or a tap, on a board cell does. */
+  const pressCell = (cell: Cell | null, shiftKey: boolean) => {
     if (!cell) return;
     const units = ownUnits();
     const unit = units[selectedIndex];
@@ -322,12 +346,86 @@ function startGame(room: string, playerId: string): void {
     // when the selected unit carries a package and the cell is in your home
     // row: then the click means "deliver here".
     const delivering = unit?.carrying != null && config !== null && you !== null && isHomeCell(config, cell, you);
-    if (clicked >= 0 && clicked !== selectedIndex && !event.shiftKey && !delivering) {
+    if (clicked >= 0 && clicked !== selectedIndex && !shiftKey && !delivering) {
       selectedIndex = clicked;
       return;
     }
     if (unit) sendCommand({ type: "move", unitId: unit.id, to: cell });
+  };
+
+  /*
+   * Touch (and pen): one finger at a time, see the touch controls in view.ts.
+   * A drag from one of your squads sends it to the cell where the finger
+   * lifts (before the match, puts it there). A drag from anywhere else draws
+   * a wall along the nearest border and places it on lift, unless the
+   * preview is red. A tap works like a click.
+   */
+  canvas.addEventListener("pointerdown", (event) => {
+    lastPointerType = event.pointerType;
+    if (event.pointerType === "mouse" || touch || !config || you === null) return;
+    const start = pointAt(event);
+    if (!start) return;
+    event.preventDefault();
+    canvas.setPointerCapture(event.pointerId);
+    pointer = null;
+    const units = ownUnits();
+    const conf = config;
+    const me = you;
+    const since = match?.phase === "playing" ? performance.now() - snapshotAt : 0;
+    const centers = units.map((u) => {
+      const p = unitDrawPosition(conf, u, since);
+      return toScreenPoint(conf, me, { x: p.x + 0.5, y: p.y + 0.5 });
+    });
+    const grabbed = grabbedUnit(centers, start);
+    touch = { pointerId: event.pointerId, start, current: start, moved: false, unitId: units[grabbed]?.id ?? null };
+    if (grabbed >= 0) selectedIndex = grabbed;
   });
+  canvas.addEventListener("pointermove", (event) => {
+    if (!touch || event.pointerId !== touch.pointerId) return;
+    const point = pointAt(event);
+    if (!point) return;
+    touch.current = point;
+    if (!isTap(touch.start, point)) touch.moved = true;
+  });
+  canvas.addEventListener("pointerup", (event) => {
+    if (!touch || event.pointerId !== touch.pointerId) return;
+    const t = touch;
+    touch = null;
+    const end = pointAt(event) ?? t.current;
+    if (!t.moved) {
+      // A tap on a squad selects it, even a little off its cell.
+      if (!t.unitId) pressCell(cellAtPoint(t.start), false);
+      return;
+    }
+    if (t.unitId) {
+      const target = cellAtPoint(end);
+      if (!target || !match) return;
+      if (match.phase === "countdown") {
+        sendCommand({ type: "placeUnit", unitId: t.unitId, at: target });
+      } else if (match.phase === "playing") {
+        sendCommand({ type: "move", unitId: t.unitId, to: target });
+      }
+      return;
+    }
+    const preview = touchWall(t);
+    if (!preview) return;
+    if (preview.ok) placeWall(preview.wall);
+    else showNotice(REJECTION_TEXT[preview.reason]);
+  });
+  canvas.addEventListener("pointercancel", (event) => {
+    if (touch && event.pointerId === touch.pointerId) touch = null;
+  });
+
+  /** The wall a finger drawing from off a squad would place, and whether it can go there. */
+  const touchWall = (
+    t: NonNullable<typeof touch>,
+  ): { wall: WallPlacement; ok: true } | { wall: WallPlacement; ok: false; reason: CommandRejection } | null => {
+    if (!t.moved || t.unitId || !config || !match || you === null || match.phase !== "playing") return null;
+    const wall = wallFromStroke(config, you, t.start, t.current);
+    if (!wall) return null;
+    const check = canPlaceWall(config, match, you, wall);
+    return check.ok ? { wall, ok: true } : { wall, ok: false, reason: check.reason };
+  };
   window.addEventListener("keydown", (event) => {
     if (event.key >= "1" && event.key <= "9") {
       if (!config || you === null) return;
@@ -390,7 +488,11 @@ function startGame(room: string, playerId: string): void {
     }
     if (match.phase === "countdown") {
       const seconds = Math.ceil(match.countdownRemainingMs / 1000);
-      return `自陣（下の列）のマスをクリックして小隊を置く ・ 開始まで ${seconds}`;
+      const how =
+        lastPointerType === "mouse"
+          ? "自陣（下の列）のマスをクリックして小隊を置く"
+          : "小隊を自陣（下の列）のマスまでなぞって置く";
+      return `${how} ・ 開始まで ${seconds}`;
     }
     return wallMode ? "壁モード: 壁を置きたいマスの境界をクリック（Esc で戻る）" : "";
   };
@@ -400,6 +502,7 @@ function startGame(room: string, playerId: string): void {
     const since = now - snapshotAt;
     if (config && you !== null && !stopped) updateRoomInfo();
     if (config && you !== null && !match) {
+      ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
       render(ctx, {
         config,
         match: null,
@@ -408,6 +511,7 @@ function startGame(room: string, playerId: string): void {
         hover: null,
         wallHover: null,
         wallMode: false,
+        drag: null,
         sinceSnapshotMs: 0,
       });
     }
@@ -417,14 +521,19 @@ function startGame(room: string, playerId: string): void {
       // a click in the middle of a cell does not look like it places one.
       const showWall = match.phase === "playing" && pointer !== null && (wallMode || nearBorder(config, pointer));
       const wall = showWall ? wallAtPoint(pointer) : null;
+      // A finger drawing a wall shows it as plainly as wall mode does, red where it can't go.
+      const fingerWall = touch ? touchWall(touch) : null;
+      const drag = touch?.unitId && touch.moved ? { unitId: touch.unitId, target: cellAtPoint(touch.current) } : null;
+      ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
       render(ctx, {
         config,
         match,
         you,
-        selectedUnitId: selected?.id ?? null,
+        selectedUnitId: drag?.unitId ?? selected?.id ?? null,
         hover: cellAtPoint(pointer),
-        wallHover: wall ? { wall, ok: canPlaceWall(config, match, you, wall).ok } : null,
-        wallMode,
+        wallHover: fingerWall ?? (wall ? { wall, ok: canPlaceWall(config, match, you, wall).ok } : null),
+        wallMode: wallMode || fingerWall !== null,
+        drag,
         sinceSnapshotMs: since,
       });
       const running = match.phase === "playing" ? since : 0;

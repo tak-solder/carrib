@@ -11,7 +11,9 @@ body {
 }
 main {
   padding: 16px;
+  width: 100%;
   max-width: 720px;
+  box-sizing: border-box;
 }
 h1 {
   margin: 0 0 12px;
@@ -47,8 +49,16 @@ h1 {
 }
 #board {
   display: block;
+  /* Shrinks to fit a phone; main.ts caps it at its full size. */
+  width: 100%;
+  height: auto;
   cursor: pointer;
   border-radius: 4px;
+  /* Fingers on the board move squads and draw walls, so keep the page still. */
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 #board.wall-mode {
   cursor: crosshair;
@@ -71,4 +81,23 @@ h1 {
 }
 [hidden] {
   display: none !important;
+}
+/* Phones: give the board as much of the width as possible. */
+@media (max-width: 560px) {
+  main {
+    padding: 8px;
+  }
+  h1 {
+    margin-bottom: 6px;
+    font-size: 1.2rem;
+  }
+  #hud {
+    font-size: 0.9rem;
+  }
+  #clock {
+    font-size: 1.2rem;
+  }
+  #help ul {
+    padding-left: 1.2em;
+  }
 }

@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   fromScreenCell,
   fromScreenPoint,
+  grabbedUnit,
+  isTap,
   screenSize,
   toScreenCell,
   toScreenPoint,
@@ -13,6 +15,7 @@ import {
   WALL_FADE_MS,
   WALL_MIN_OPACITY,
   wallAtScreenPoint,
+  wallFromStroke,
   wallOpacity,
 } from "../src/client/view";
 import { DEFAULT_CONFIG, type GameConfig } from "../src/shared/config";
@@ -259,5 +262,73 @@ describe("fading walls", () => {
     expect(wallOpacity(w, 29_000)).toBeCloseTo(0.44);
     expect(wallOpacity(w, 30_000)).toBeCloseTo(0.3);
     expect(wallOpacity(w, 31_000)).toBeCloseTo(0.3);
+  });
+});
+
+describe("touch controls", () => {
+  it("tells a tap from a drag by how far the finger moved", () => {
+    expect(isTap({ x: 1, y: 1 }, { x: 1.2, y: 0.8 })).toBe(true);
+    expect(isTap({ x: 1, y: 1 }, { x: 1.4, y: 1 })).toBe(false);
+  });
+
+  it("grabs the squad whose square the finger lands on, the nearer one when two touch", () => {
+    const centers = [
+      { x: 1.5, y: 4.5 },
+      { x: 2.5, y: 4.5 },
+    ];
+    expect(grabbedUnit(centers, { x: 1.4, y: 4.9 })).toBe(0);
+    expect(grabbedUnit(centers, { x: 2.1, y: 4.2 })).toBe(1);
+    // Right on the border between them: either is fine, but one is grabbed.
+    expect(grabbedUnit(centers, { x: 2, y: 4.5 })).toBeGreaterThanOrEqual(0);
+  });
+
+  it("grabs nothing when the finger lands off every squad, so the drag draws a wall", () => {
+    expect(grabbedUnit([{ x: 1.5, y: 4.5 }], { x: 3.5, y: 4.5 })).toBe(-1);
+    expect(grabbedUnit([{ x: 1.5, y: 4.5 }], { x: 2.1, y: 4.5 })).toBe(-1);
+    expect(grabbedUnit([], { x: 1, y: 1 })).toBe(-1);
+  });
+
+  it.each(players)("snaps a sideways stroke to the nearest horizontal line, for player %i", (you) => {
+    // Screen 5 x 9 cells. A stroke a little below y = 3, across x 0.8..2.6.
+    const wall = wallFromStroke(config, you, { x: 0.8, y: 3.1 }, { x: 2.6, y: 3.2 });
+    expect(wall).not.toBeNull();
+    const [a, b] = wallSegment(wall!).map((p) => toScreenPoint(config, you, p));
+    const xs = [a!.x, b!.x].sort((m, n) => m - n);
+    expect([a!.y, b!.y]).toEqual([3, 3]);
+    // Centred on the grid point nearest the middle of the stroke (x = 2).
+    expect(xs).toEqual([1, 3]);
+  });
+
+  it.each(players)("snaps an up-and-down stroke to the nearest vertical line, for player %i", (you) => {
+    const wall = wallFromStroke(config, you, { x: 2.2, y: 6.2 }, { x: 1.9, y: 7.4 });
+    const [a, b] = wallSegment(wall!).map((p) => toScreenPoint(config, you, p));
+    expect([a!.x, b!.x]).toEqual([2, 2]);
+    expect([a!.y, b!.y].sort((m, n) => m - n)).toEqual([6, 8]);
+  });
+
+  it.each(players)("keeps strokes at the edge of the board on an inner line, for player %i", (you) => {
+    const { cols, rows } = screenSize(config);
+    for (const [start, end] of [
+      [
+        { x: 0, y: 0.1 },
+        { x: 1.5, y: 0 },
+      ],
+      [
+        { x: cols - 0.1, y: rows - 1 },
+        { x: cols, y: rows },
+      ],
+      [
+        { x: -1, y: -1 },
+        { x: -1, y: 3 },
+      ],
+    ] as const) {
+      const wall = wallFromStroke(config, you, start, end);
+      expect(wall).not.toBeNull();
+      expect(wallInBounds({ width: config.boardWidth, height: config.boardHeight }, wall!)).toBe(true);
+    }
+  });
+
+  it("places nothing for a stroke too short to have a direction", () => {
+    expect(wallFromStroke(config, 0, { x: 2, y: 3 }, { x: 2.1, y: 3.1 })).toBeNull();
   });
 });
