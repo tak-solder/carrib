@@ -2,20 +2,20 @@
 
 A real-time 1v1 browser game prototype that runs on Cloudflare Workers and Durable Objects.
 
-Each player commands three squads on a grid. Squads pick up packages that appear near the center and carry them back to their home column to score. Players can also drop walls to force the other side to take the long way around. The player with more points after three minutes wins. In a match between two people, a player who alone stays disconnected for 15 seconds loses (`disconnectForfeitMs`); nothing happens while both are disconnected.
+Each player commands two squads on a grid. Squads pick up packages that appear near the center and carry them back to their home column to score. Players can also drop walls to force the other side to take the long way around. The player with more points after three minutes wins. In a match between two people, a player who alone stays disconnected for 15 seconds loses (`disconnectForfeitMs`); nothing happens while both are disconnected.
 
 This is an early prototype. Rules and numbers are still being tuned.
 
 ## How to play
 
-1. Open the page and press **部屋を作る** (create room).
+1. Open the page, pick the rules and press **部屋を作る** (create room). **通常** (normal) gives each player two squads. **イージー** (easy, `?mode=easy`) gives one squad each and packages half as often (every 6 seconds instead of 3). The room keeps the rules of the person who opened it, also for rematches.
 2. Open the same URL in a second tab or send it to a friend.
 3. Once both players are in, a 5-second countdown starts. During it, each player picks the starting cells of their squads in their own home row. Squads you do not move stay in the middle of the row. Neither player sees the other's placement until the match starts.
 
 Controls (PC only):
 
 - Each player sees the board turned so that their own home is the bottom row and the opponent's is the top row.
-- `1` / `2` / `3` or click one of your squads to select it.
+- `1` / `2` or click one of your squads to select it.
 - During the countdown, click a cell of your home row to put the selected squad there. The next squad is selected after each placement.
 - Left-click a cell to send the selected squad there. Squads pick up a package when they walk over it. Hold Shift to send it onto a cell where another of your squads stands.
 - Right-click within 0.2 cells of a grid line, or press `W` and then left-click anywhere, to place a wall. The wall goes on the grid line nearest to the pointer, covers the border next to the pointer and reaches toward the pointer's half. A preview shows where it would go: outside wall mode only near a line, where right-click works.
@@ -30,7 +30,7 @@ Wall rules:
 - A wall that would split the board into separate areas is refused.
 - Each player starts with one wall and regains one every 15 seconds, up to 5 in stock.
 - A wall disappears 30 seconds after it is placed (`wall.lifetimeMs`; `null` keeps walls). It fades over its last 5 seconds but stays visible until it is gone.
-- The more of your squads stand in your home column, the faster walls come back, up to twice as fast with all three there (one every 7.5 seconds).
+- The more of your squads stand in your home column, the faster walls come back, up to twice as fast with all of them there (one every 7.5 seconds).
 
 ## Development
 
@@ -99,7 +99,7 @@ The next push to `main` applies new migrations before deploying the code that us
 | `index.html`               | The page. Vite bundles it with `src/client/`                                                 |
 | `src/client/`              | Browser client (Canvas 2D). `view.ts` turns the board so each player's home is at the bottom |
 
-The server is authoritative. Browsers only send commands (`move` a squad to a cell, `placeWall` on a cell), and the Durable Object validates them, runs the simulation and broadcasts snapshots. AI opponents produce the same commands: a seat can hold a person or an AI, and the room asks the AI for a decision at an interval set by its difficulty (`aiDecisionIntervalMs` in `src/shared/config.ts`) without pausing the match.
+The server is authoritative. Browsers only send commands (`move` a squad to a cell, `placeWall` on a cell), and the Durable Object validates them, runs the simulation and broadcasts snapshots. AI opponents produce the same commands: a seat can hold a person or an AI, and the room asks the AI for a decision once a second (`aiDecisionIntervalMs` in `src/shared/config.ts`) without pausing the match.
 
 ## Playing against the bot
 

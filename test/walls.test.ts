@@ -290,8 +290,10 @@ describe("wall stock", () => {
     for (let i = 0; i < ticks; i++) step(cfg, state, cfg.tickMs);
     expect(unit(state, "p0-u0").x).toBe(0);
     expect(state.players[0].wallRegenProgressMs).toBe(ticks * cfg.tickMs);
-    // Player 1 stayed home with all three units.
-    expect(state.players[1].wallRegenProgressMs).toBe(ticks * cfg.tickMs * cfg.wall.homeRegenMultiplier[3]!);
+    // Player 1 stayed home with every unit.
+    expect(state.players[1].wallRegenProgressMs).toBe(
+      ticks * cfg.tickMs * cfg.wall.homeRegenMultiplier[cfg.unitsPerPlayer]!,
+    );
   });
 
   it("counts only the player's own home column", () => {

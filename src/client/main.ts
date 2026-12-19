@@ -1,4 +1,4 @@
-import type { GameConfig } from "../shared/config";
+import { parseGameMode, type GameConfig, type GameMode } from "../shared/config";
 import { canPlaceWall, isHomeCell } from "../shared/game";
 import {
   HEARTBEAT_PING,
@@ -59,8 +59,10 @@ function randomId(length: number, alphabet: string): string {
 
 const roomFromUrl = new URLSearchParams(location.search).get("room")?.toUpperCase() ?? null;
 
-function goToRoom(code: string): void {
-  location.search = `?room=${encodeURIComponent(code)}`;
+function goToRoom(code: string, mode?: GameMode): void {
+  const query = new URLSearchParams({ room: code });
+  if (mode && mode !== "normal") query.set("mode", mode);
+  location.search = `?${query}`;
 }
 
 if (roomFromUrl && ROOM_CODE_PATTERN.test(roomFromUrl)) {
@@ -73,7 +75,8 @@ function showLobby(): void {
   $("lobby").hidden = false;
   $("create-room").addEventListener("click", () => {
     // No 0/O/1/I to keep codes easy to read aloud.
-    goToRoom(randomId(6, "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"));
+    const picked = document.querySelector<HTMLInputElement>('input[name="mode"]:checked')?.value;
+    goToRoom(randomId(6, "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"), parseGameMode(picked));
   });
   $<HTMLFormElement>("join-form").addEventListener("submit", (event) => {
     event.preventDefault();
@@ -138,6 +141,7 @@ function startGame(room: string, playerId: string): void {
   const rematch = $<HTMLButtonElement>("rematch");
 
   let config: GameConfig | null = null;
+  let mode: GameMode = "normal";
   let you: PlayerIndex | null = null;
   let match: PublicMatchState | null = null;
   let connected: [boolean, boolean] = [false, false];
@@ -176,8 +180,12 @@ function startGame(room: string, playerId: string): void {
 
   const protocol = location.protocol === "https:" ? "wss:" : "ws:";
   const query = new URLSearchParams({ player: playerId });
+  const page = new URLSearchParams(location.search);
+  // Only counts for the first person in an empty room; the room keeps its rules after that.
+  const wantedMode = parseGameMode(page.get("mode"));
+  if (wantedMode !== "normal") query.set("mode", wantedMode);
   // Testing hook: `?room=CODE&opponent=bot` asks for an AI opponent in an empty room.
-  if (new URLSearchParams(location.search).get("opponent") === "bot") query.set("opponent", "bot");
+  if (page.get("opponent") === "bot") query.set("opponent", "bot");
   const socketUrl = `${protocol}//${location.host}/api/rooms/${room}/ws?${query}`;
 
   let socket: WebSocket;
@@ -208,6 +216,7 @@ function startGame(room: string, playerId: string): void {
       switch (message.type) {
         case "welcome":
           config = message.config;
+          mode = message.mode;
           // Start with squad number 1 selected, whichever side you play.
           // A reconnect keeps the current selection.
           if (you === null) selectedIndex = unitIndexForNumber(config, message.you, 1);
@@ -443,14 +452,16 @@ function startGame(room: string, playerId: string): void {
 
   const updateRoomInfo = () => {
     const opponent = you === 0 ? 1 : 0;
+    const modeNote = mode === "easy" ? " ・ イージー" : "";
     infoNote.textContent =
-      you === null
+      modeNote +
+      (you === null
         ? ""
         : bots[opponent]
           ? " ・ 相手はボットです"
           : (!match || match.phase === "finished") && !connected[opponent]
             ? " ・ 相手にこのページのURLを送ってください"
-            : "";
+            : "");
     for (const p of [0, 1] as const) $(`bot-${p}`).hidden = !bots[p];
   };
 

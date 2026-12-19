@@ -1,4 +1,4 @@
-import type { GameConfig } from "./config";
+import type { GameConfig, GameMode } from "./config";
 import type { Command, CommandRejection, PlayerIndex, PublicMatchState } from "./types";
 
 /** Messages a browser sends to its match room. */
@@ -6,7 +6,7 @@ export type ClientMessage = { type: "command"; command: Command } | { type: "rem
 
 /** Messages a match room sends to a browser. */
 export type ServerMessage =
-  | { type: "welcome"; you: PlayerIndex; config: GameConfig }
+  | { type: "welcome"; you: PlayerIndex; mode: GameMode; config: GameConfig }
   | { type: "room_full" }
   | {
       type: "state";
