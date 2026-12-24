@@ -1,8 +1,10 @@
 import type { GameConfig } from "../shared/config";
 import { nextRandom } from "../shared/rng";
+import { isSpawnCell } from "../shared/game";
 import type { Cell, PlayerIndex } from "../shared/types";
 import { TEAMS, drawCornerPost, drawCrate, drawPalm, drawRock, type Ctx } from "./art";
 import { project, type Camera } from "./projection";
+import { fromScreenCell } from "./view";
 
 /**
  * The parts of the picture that never change during a match: the sea, the
@@ -256,14 +258,14 @@ export function drawScenery(ctx: Ctx, camera: Camera, config: GameConfig, you: P
   ctx.fillStyle = "#f5e3b5";
   ctx.fill();
 
-  // Tiles: sand in the middle, where the cargo turns up, and grass around it.
-  const middle = { x: Math.floor(cols / 2), y: Math.floor(rows / 2) };
+  // Tiles: sand where the cargo turns up, and grass everywhere else.
   floorRect(ctx, camera, { x: 0, y: 0 }, cols, rows);
   ctx.fillStyle = "#6f9a4e";
   ctx.fill();
   for (let y = 1; y < rows - 1; y++) {
     for (let x = 0; x < cols; x++) {
-      const sandy = Math.max(Math.abs(x - middle.x), Math.abs(y - middle.y)) <= config.package.spawnRadius;
+      const cell = fromScreenCell(config, you, { x, y });
+      const sandy = cell !== null && isSpawnCell(config, cell);
       drawTile(ctx, camera, { x, y }, (sandy ? SAND : GRASS)[(x + y) % 2]!);
       for (let i = 0; i < 3; i++) {
         const at = { x: x + 0.18 + random() * 0.64, y: y + 0.24 + random() * 0.62 };

@@ -22,8 +22,13 @@ export interface GameConfig {
   package: {
     spawnIntervalMs: number;
     maxOnBoard: number;
-    /** Packages spawn within this Chebyshev distance of the board center. */
-    spawnRadius: number;
+    /**
+     * Where packages spawn: up to this many rows from the middle row toward
+     * each home (0: only the middle row), and up to this many cells to each
+     * side of the middle of that row. Cells off the board are left out.
+     */
+    spawnRowsFromMiddle: number;
+    spawnCellsToEachSide: number;
     points: number;
   };
   wall: {
@@ -59,7 +64,9 @@ export const DEFAULT_CONFIG: GameConfig = {
   package: {
     spawnIntervalMs: 4_000,
     maxOnBoard: 4,
-    spawnRadius: 2,
+    // The whole middle row, from one edge to the other.
+    spawnRowsFromMiddle: 0,
+    spawnCellsToEachSide: 5,
     points: 1,
   },
   wall: {
