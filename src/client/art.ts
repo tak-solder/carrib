@@ -13,15 +13,14 @@ export type Ctx = CanvasRenderingContext2D;
 
 export interface TeamColors {
   main: string;
-  light: string;
   dark: string;
-  /** Paint on the planks of the home row, two alternating shades. */
-  deck: readonly [string, string];
+  /** The water of the home row, two alternating shades. */
+  harbor: readonly [string, string];
 }
 
 export const TEAMS: readonly [TeamColors, TeamColors] = [
-  { main: "#2f7de8", light: "#8ec5ff", dark: "#153f86", deck: ["#a9cdf0", "#98c0e8"] },
-  { main: "#e5443c", light: "#ffab9c", dark: "#861d1b", deck: ["#f3b7a6", "#eaa795"] },
+  { main: "#2469dc", dark: "#153f86", harbor: ["#93c0f4", "#82b3ee"] },
+  { main: "#e2382f", dark: "#861d1b", harbor: ["#f6b9a9", "#efa997"] },
 ];
 
 export const INK = "#2b1d16";
@@ -43,388 +42,498 @@ function polygon(ctx: Ctx, points: readonly (readonly [number, number])[]): void
   ctx.closePath();
 }
 
-/** One deckhand, feet at (x, y). `step` swings the legs, from -1 to 1. */
-function drawSailor(
-  ctx: Ctx,
-  x: number,
-  y: number,
-  size: number,
-  team: TeamColors,
-  facing: Facing,
-  step: number,
-  armsUp: boolean,
-): void {
-  ctx.save();
-  ctx.translate(x, y - Math.abs(step) * 0.025);
-  ctx.scale(size, size);
-  ctx.lineJoin = "round";
-  ctx.lineCap = "round";
-
-  // Legs.
-  ctx.strokeStyle = INK;
-  ctx.lineWidth = 0.075;
-  const sideways = facing === "left" || facing === "right";
-  for (const leg of [-1, 1]) {
-    const swing = step * leg;
-    ctx.beginPath();
-    ctx.moveTo(leg * 0.045, -0.12);
-    if (sideways) ctx.lineTo(leg * 0.02 + swing * 0.07, 0);
-    else ctx.lineTo(leg * 0.05, Math.max(swing, 0) * -0.05);
-    ctx.stroke();
-  }
-
-  // Shirt: team color with white stripes.
-  const shirt = () => {
-    ctx.beginPath();
-    ctx.moveTo(-0.09, -0.29);
-    ctx.quadraticCurveTo(0, -0.33, 0.09, -0.29);
-    ctx.quadraticCurveTo(0.135, -0.18, 0.12, -0.09);
-    ctx.quadraticCurveTo(0, -0.05, -0.12, -0.09);
-    ctx.quadraticCurveTo(-0.135, -0.18, -0.09, -0.29);
-    ctx.closePath();
-  };
-  shirt();
-  ctx.fillStyle = team.main;
-  ctx.fill();
-  ctx.save();
-  ctx.clip();
-  ctx.fillStyle = "rgba(255, 255, 255, 0.88)";
-  ctx.fillRect(-0.2, -0.235, 0.4, 0.035);
-  ctx.fillRect(-0.2, -0.155, 0.4, 0.035);
-  ctx.fillStyle = "rgba(20, 10, 30, 0.2)";
-  ctx.fillRect(0.045, -0.4, 0.2, 0.4);
-  ctx.restore();
-  shirt();
-  ctx.strokeStyle = INK;
-  ctx.lineWidth = 0.028;
-  ctx.stroke();
-
-  // Arms.
-  for (const arm of [-1, 1]) {
-    const line = () => {
-      ctx.beginPath();
-      ctx.moveTo(arm * 0.105, -0.26);
-      if (armsUp) ctx.lineTo(arm * 0.16, -0.47);
-      else ctx.lineTo(arm * 0.155, -0.15 - step * arm * 0.03);
-    };
-    line();
-    ctx.strokeStyle = INK;
-    ctx.lineWidth = 0.09;
-    ctx.stroke();
-    line();
-    ctx.strokeStyle = "#f2bf94";
-    ctx.lineWidth = 0.05;
-    ctx.stroke();
-  }
-
-  // Head with a bandana.
-  const hy = -0.415;
-  ellipse(ctx, 0, hy, 0.135, 0.13);
-  ctx.fillStyle = "#f7cba2";
-  ctx.fill();
-  if (facing !== "back") {
-    const shift = facing === "left" ? -0.05 : facing === "right" ? 0.05 : 0;
-    ctx.fillStyle = INK;
-    for (const eye of [-0.045, 0.045]) {
-      ellipse(ctx, eye + shift, hy + 0.035, 0.017, 0.024);
-      ctx.fill();
-    }
-  }
-  ctx.beginPath();
-  if (facing === "back") {
-    ctx.ellipse(0, hy, 0.137, 0.132, 0, 0, TAU);
-  } else {
-    ctx.ellipse(0, hy, 0.137, 0.132, 0, Math.PI * 0.97, Math.PI * 2.03);
-    ctx.quadraticCurveTo(0, hy - 0.05, -0.136, hy + 0.012);
-  }
-  ctx.closePath();
-  ctx.fillStyle = team.main;
-  ctx.fill();
-  // Shine on the bandana, then the knot at the back.
-  ctx.strokeStyle = team.light;
-  ctx.lineWidth = 0.026;
-  ctx.beginPath();
-  ctx.ellipse(-0.01, hy, 0.095, 0.095, 0, Math.PI * 1.12, Math.PI * 1.45);
-  ctx.stroke();
-  ellipse(ctx, 0, hy, 0.137, 0.132);
-  ctx.strokeStyle = INK;
-  ctx.lineWidth = 0.028;
-  ctx.stroke();
-  if (facing !== "front") {
-    const kx = facing === "left" ? 0.135 : facing === "right" ? -0.135 : 0;
-    polygon(ctx, [
-      [kx - 0.05, hy + 0.09],
-      [kx, hy + 0.01],
-      [kx + 0.05, hy + 0.09],
-    ]);
-    ctx.fillStyle = team.dark;
-    ctx.fill();
-  }
-  ctx.restore();
-}
-
-/** A pennant on a pole. The pole stands at the origin; `wave` is the time in radians. */
-function drawFlag(ctx: Ctx, team: TeamColors, label: string | null, wave: number): void {
-  ctx.lineCap = "round";
-  ctx.lineJoin = "round";
-  ctx.strokeStyle = INK;
-  ctx.lineWidth = 0.055;
-  ctx.beginPath();
-  ctx.moveTo(0, 0);
-  ctx.lineTo(0, -0.8);
-  ctx.stroke();
-  ctx.strokeStyle = "#e9c48c";
-  ctx.lineWidth = 0.025;
-  ctx.stroke();
-  const w = 0.44;
-  const top = -0.79;
-  const bottom = -0.43;
-  const a = Math.sin(wave) * 0.018;
-  const b = Math.sin(wave + 1.6) * 0.022;
-  ctx.beginPath();
-  ctx.moveTo(0, top);
-  ctx.bezierCurveTo(-w * 0.35, top + a, -w * 0.7, top - a, -w, top + b);
-  if (label === null) ctx.lineTo(-w * 0.78, (top + bottom) / 2 + b);
-  ctx.lineTo(-w, bottom + b);
-  ctx.bezierCurveTo(-w * 0.7, bottom - a, -w * 0.35, bottom + a, 0, bottom);
-  ctx.closePath();
-  ctx.fillStyle = label === null ? team.main : team.dark;
-  ctx.fill();
-  ctx.strokeStyle = label === null ? INK : "#ffffff";
-  ctx.lineWidth = 0.03;
-  ctx.stroke();
-  if (label !== null) {
-    ctx.fillStyle = "#ffffff";
-    ctx.font = "800 0.35px system-ui, sans-serif";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "alphabetic";
-    ctx.fillText(label, -w / 2, -0.485 + b * 0.5);
-  }
-}
-
 /** The point a share `t` of the way from p to q. */
 const mix = (p: Cell, q: Cell, t: number): Cell => ({ x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t });
 
-/** The cargo everybody is after: a roped crate, turned a little so two sides show. */
-export function drawCrate(ctx: Ctx, size: number, squash: number, angle = 0.3): void {
-  const r = (size / 2) * Math.SQRT2;
+/** The point `height` cells above a floor corner. */
+const up = (p: Cell, height: number) => [p.x, p.y - height] as const;
+
+/**
+ * The cargo everybody is after: an open treasure chest full of gold, turned a
+ * little so two sides show. `size` is its width.
+ */
+export function drawChest(ctx: Ctx, size: number, squash: number): void {
+  const angle = 0.24;
+  const halfWidth = size / 2;
+  const halfDepth = size * 0.33;
   // Seen from high above, so the sides look shorter than they are.
-  const h = size * 0.62;
-  const corner = (i: number): Cell => {
-    const t = angle + Math.PI / 4 + (i * Math.PI) / 2;
-    return { x: Math.cos(t) * r, y: Math.sin(t) * r * squash };
-  };
-  const c = [0, 1, 2, 3].map(corner) as [Cell, Cell, Cell, Cell];
+  const h = size * 0.42;
+  const corner = (x: number, y: number): Cell => ({
+    x: x * Math.cos(angle) - y * Math.sin(angle),
+    y: (x * Math.sin(angle) + y * Math.cos(angle)) * squash,
+  });
+  const frontRight = corner(halfWidth, halfDepth);
+  const frontLeft = corner(-halfWidth, halfDepth);
+  const backLeft = corner(-halfWidth, -halfDepth);
+  const backRight = corner(halfWidth, -halfDepth);
   ctx.lineJoin = "round";
+  ctx.lineCap = "round";
 
-  /** A side between floor corners p and q, with a plank gap and a rope band. */
-  const side = (p: Cell, q: Cell, fill: string, plank: string) => {
-    polygon(ctx, [
-      [p.x, p.y],
-      [q.x, q.y],
-      [q.x, q.y - h],
-      [p.x, p.y - h],
-    ]);
-    ctx.fillStyle = fill;
+  // The lid stands open behind the chest: its inside, with a gold rim.
+  const lid = () => {
+    const [l, r] = [up(backLeft, h), up(backRight, h)];
+    const rise = size * 0.44;
+    ctx.beginPath();
+    ctx.moveTo(l[0], l[1]);
+    ctx.lineTo(l[0] - size * 0.02, l[1] - rise * 0.62);
+    ctx.bezierCurveTo(l[0], l[1] - rise * 1.12, r[0], r[1] - rise * 1.12, r[0] + size * 0.02, r[1] - rise * 0.62);
+    ctx.lineTo(r[0], r[1]);
+    ctx.closePath();
+  };
+  lid();
+  ctx.fillStyle = "#6b3216";
+  ctx.fill();
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = size * 0.19;
+  ctx.stroke();
+  ctx.strokeStyle = GOLD;
+  ctx.lineWidth = size * 0.085;
+  ctx.stroke();
+
+  /** A side between floor corners p and q: planks with a gold band at the top and at both ends. */
+  const side = (p: Cell, q: Cell, wood: string, gold: string) => {
+    const face = (from: number, to: number, low: number, high: number) => {
+      const [m, n] = [mix(p, q, from), mix(p, q, to)];
+      polygon(ctx, [up(m, low), up(n, low), up(n, high), up(m, high)]);
+    };
+    face(0, 1, 0, h);
+    ctx.fillStyle = wood;
     ctx.fill();
-    ctx.strokeStyle = plank;
-    ctx.lineWidth = 0.018;
-    for (const t of [0.34, 0.67]) {
-      ctx.beginPath();
-      ctx.moveTo(p.x, p.y - h * t);
-      ctx.lineTo(q.x, q.y - h * t);
-      ctx.stroke();
+    ctx.fillStyle = gold;
+    for (const [from, to, low, high] of [
+      [0, 1, h * 0.76, h],
+      [0, 0.13, 0, h],
+      [0.87, 1, 0, h],
+    ] as const) {
+      face(from, to, low, high);
+      ctx.fill();
     }
-    const [m, n] = [mix(p, q, 0.4), mix(p, q, 0.6)];
-    polygon(ctx, [
-      [m.x, m.y],
-      [n.x, n.y],
-      [n.x, n.y - h],
-      [m.x, m.y - h],
-    ]);
-    ctx.fillStyle = "#fff3cf";
+    face(0, 1, 0, h);
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 0.028;
+    ctx.stroke();
+  };
+  side(frontLeft, frontRight, "#a34e1f", "#ffcf3a");
+  side(frontRight, backRight, "#74330f", "#d99a1c");
+  // The lock.
+  const lock = mix(frontLeft, frontRight, 0.5);
+  ellipse(ctx, lock.x, lock.y - h * 0.62, size * 0.09, size * 0.1);
+  ctx.fillStyle = "#fff3b0";
+  ctx.fill();
+  ctx.stroke();
+
+  // Gold heaped over the rim.
+  const rim = [frontLeft, frontRight, backRight, backLeft].map((p) => up(p, h));
+  polygon(ctx, rim);
+  ctx.fillStyle = "#c77d12";
+  ctx.fill();
+  ctx.lineWidth = 0.022;
+  ctx.stroke();
+  const coin = size * 0.115;
+  for (const [x, y, z] of [
+    [-0.3, -0.16, 0.06],
+    [0.02, -0.18, 0.1],
+    [0.3, -0.14, 0.05],
+    [-0.16, -0.02, 0.13],
+    [0.16, 0, 0.13],
+    [-0.31, 0.14, 0.04],
+    [0, 0.15, 0.08],
+    [0.29, 0.15, 0.04],
+  ] as const) {
+    const at = corner(x * size, y * size);
+    ellipse(ctx, at.x, at.y - h - z * size, coin, coin * 0.82);
+    ctx.fillStyle = (x + y) * 10 > 1 ? "#ffc21f" : "#ffe15c";
+    ctx.fill();
+    ctx.strokeStyle = "#8a5208";
+    ctx.lineWidth = 0.014;
+    ctx.stroke();
+  }
+}
+
+/** A golden treasure-map cross, lying flat on the water where a chest can turn up. */
+export function drawTreasureMark(ctx: Ctx, squash: number): void {
+  ctx.save();
+  ctx.scale(1, squash);
+  const stroke = (x0: number, y0: number, x1: number, y1: number) => {
+    // Thick in the middle and thin at both ends, like a brush.
+    const [nx, ny] = [-(y1 - y0) * 0.17, (x1 - x0) * 0.17];
+    const [mx, my] = [(x0 + x1) / 2, (y0 + y1) / 2];
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    ctx.quadraticCurveTo(mx + nx, my + ny, x1, y1);
+    ctx.quadraticCurveTo(mx - nx, my - ny, x0, y0);
     ctx.fill();
   };
-  side(c[1], c[0], "#e08a1e", "#a95f0e");
-  if (angle > 0.05) side(c[0], c[3], "#b96a12", "#83480a");
-
-  polygon(
-    ctx,
-    c.map((p) => [p.x, p.y - h] as const),
-  );
-  ctx.fillStyle = "#ffbd4a";
-  ctx.fill();
-  // The rope crosses on the lid.
-  ctx.fillStyle = "#fff8e3";
-  for (const [i, j, k, l] of [
-    [0, 1, 2, 3],
-    [1, 2, 3, 0],
+  for (const [offset, color] of [
+    [0.03, "rgba(6, 52, 74, 0.6)"],
+    [0, "#f4d27a"],
   ] as const) {
-    const pts = [mix(c[i], c[j], 0.4), mix(c[i], c[j], 0.6), mix(c[k], c[l], 0.4), mix(c[k], c[l], 0.6)];
-    polygon(
-      ctx,
-      pts.map((p) => [p.x, p.y - h] as const),
-    );
-    ctx.fill();
+    ctx.fillStyle = color;
+    stroke(-0.2, -0.18 + offset, 0.19, 0.2 + offset);
+    stroke(0.19, -0.2 + offset, -0.18, 0.18 + offset);
   }
-  // Outline: around the whole box, then the inner edges.
-  ctx.strokeStyle = INK;
-  ctx.lineWidth = 0.03;
-  polygon(ctx, [
-    [c[1].x, c[1].y],
-    [c[0].x, c[0].y],
-    [c[3].x, c[3].y],
-    [c[3].x, c[3].y - h],
-    [c[2].x, c[2].y - h],
-    [c[1].x, c[1].y - h],
-  ]);
-  ctx.stroke();
-  ctx.lineWidth = 0.02;
-  ctx.beginPath();
-  ctx.moveTo(c[1].x, c[1].y - h);
-  ctx.lineTo(c[0].x, c[0].y - h);
-  ctx.lineTo(c[3].x, c[3].y - h);
-  ctx.moveTo(c[0].x, c[0].y - h);
-  ctx.lineTo(c[0].x, c[0].y);
-  ctx.stroke();
+  ctx.restore();
 }
 
 export interface SquadLook {
   team: TeamColors;
   facing: Facing;
-  walking: boolean;
+  moving: boolean;
   carrying: boolean;
-  /** The number on the flag, or `null` for the opponent's squads. */
+  /** The number on the sail, or `null` for the opponent's squads, which show a skull. */
   label: string | null;
   selected: boolean;
-  /** Seconds, for the idle and walking animation. */
+  /** Seconds, for the rocking on the waves. */
   time: number;
 }
 
+const HULL = "#a5622f";
+
 /**
- * A squad: three deckhands on a ring of their color, one with the flag. It
- * fills the cell around the origin, so what you see and what you click on is
- * the same square; only the top of the flag and the cargo stick out.
+ * A white rim around the current path, outside the dark outline of width
+ * `outline` that comes later. Without it, blue would sink into the deep water.
+ */
+function haloStroke(ctx: Ctx, outline: number): void {
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.92)";
+  ctx.lineWidth = outline + 0.055;
+  ctx.lineJoin = "round";
+  ctx.stroke();
+}
+
+/** The square main sail, the same from every side so its number always reads. */
+function drawMainSail(ctx: Ctx, team: TeamColors, label: string | null, belly: number): void {
+  const sail = () => {
+    ctx.beginPath();
+    ctx.moveTo(-0.27, -0.6);
+    ctx.lineTo(0.27, -0.6);
+    ctx.quadraticCurveTo(0.33 + belly, -0.36, 0.28, -0.13);
+    ctx.quadraticCurveTo(0, -0.2, -0.28, -0.13);
+    ctx.quadraticCurveTo(-0.33 + belly, -0.36, -0.27, -0.6);
+    ctx.closePath();
+  };
+  sail();
+  haloStroke(ctx, 0.034);
+  ctx.fillStyle = team.main;
+  ctx.fill();
+  ctx.save();
+  ctx.clip();
+  ctx.fillStyle = "rgba(255, 255, 255, 0.2)";
+  ctx.fillRect(-0.4, -0.62, 0.8, 0.09);
+  ctx.fillStyle = "rgba(15, 10, 40, 0.2)";
+  ctx.fillRect(-0.4, -0.23, 0.8, 0.12);
+  ctx.restore();
+  sail();
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 0.034;
+  ctx.stroke();
+  // The yard it hangs from.
+  ctx.beginPath();
+  ctx.moveTo(-0.31, -0.61);
+  ctx.lineTo(0.31, -0.61);
+  ctx.lineWidth = 0.075;
+  ctx.stroke();
+  ctx.strokeStyle = "#d59a5b";
+  ctx.lineWidth = 0.035;
+  ctx.stroke();
+
+  if (label !== null) {
+    ctx.font = "900 0.42px system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "alphabetic";
+    ctx.strokeStyle = team.dark;
+    ctx.lineWidth = 0.075;
+    ctx.strokeText(label, 0, -0.215);
+    ctx.fillStyle = "#ffffff";
+    ctx.fillText(label, 0, -0.215);
+    return;
+  }
+  // Skull.
+  ctx.fillStyle = "#ffffff";
+  ellipse(ctx, 0, -0.4, 0.115, 0.105);
+  ctx.fill();
+  ctx.fillRect(-0.06, -0.33, 0.12, 0.085);
+  ctx.fillStyle = team.dark;
+  for (const eye of [-0.045, 0.045]) {
+    ellipse(ctx, eye, -0.39, 0.03, 0.034);
+    ctx.fill();
+  }
+  ctx.fillRect(-0.027, -0.285, 0.014, 0.045);
+  ctx.fillRect(0.013, -0.285, 0.014, 0.045);
+}
+
+/** Fills a hull, with a painted band of the team's color along it, and outlines it. */
+function paintHull(ctx: Ctx, shape: () => void, team: TeamColors, bandTop: number, bandHeight: number): void {
+  shape();
+  haloStroke(ctx, 0.036);
+  ctx.fillStyle = HULL;
+  ctx.fill();
+  ctx.save();
+  ctx.clip();
+  ctx.fillStyle = "#6f3c1a";
+  ctx.fillRect(-0.6, bandTop + bandHeight, 1.2, 0.5);
+  ctx.fillStyle = team.main;
+  ctx.fillRect(-0.6, bandTop, 1.2, bandHeight);
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(-0.6, bandTop - 0.02, 1.2, 0.024);
+  ctx.restore();
+  shape();
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 0.036;
+  ctx.stroke();
+}
+
+function drawMast(ctx: Ctx, wave: number): void {
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 0.07;
+  ctx.beginPath();
+  ctx.moveTo(0, 0.02);
+  ctx.lineTo(0, -0.72);
+  ctx.stroke();
+  ctx.strokeStyle = "#d59a5b";
+  ctx.lineWidth = 0.032;
+  ctx.stroke();
+  // A small black pennant.
+  polygon(ctx, [
+    [0.01, -0.78],
+    [0.2, -0.72 + Math.sin(wave) * 0.015],
+    [0.01, -0.66],
+  ]);
+  ctx.fillStyle = INK;
+  ctx.fill();
+}
+
+/** The ship from its side, sailing to the right. */
+function drawHullFromSide(ctx: Ctx, team: TeamColors): void {
+  // Bowsprit and the jib that hangs from it.
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 0.06;
+  ctx.beginPath();
+  ctx.moveTo(0.36, -0.06);
+  ctx.lineTo(0.5, -0.17);
+  ctx.stroke();
+  polygon(ctx, [
+    [0.33, -0.52],
+    [0.5, -0.17],
+    [0.33, -0.12],
+  ]);
+  ctx.fillStyle = "#fffaf0";
+  ctx.fill();
+  ctx.lineWidth = 0.028;
+  ctx.stroke();
+  const hull = () => {
+    ctx.beginPath();
+    ctx.moveTo(-0.43, -0.16);
+    ctx.lineTo(-0.23, -0.14);
+    ctx.lineTo(-0.2, -0.05);
+    ctx.quadraticCurveTo(0.08, 0, 0.24, -0.05);
+    ctx.quadraticCurveTo(0.36, -0.08, 0.44, -0.14);
+    ctx.quadraticCurveTo(0.38, 0.14, 0.24, 0.24);
+    ctx.lineTo(-0.28, 0.24);
+    ctx.quadraticCurveTo(-0.4, 0.14, -0.43, -0.16);
+    ctx.closePath();
+  };
+  paintHull(ctx, hull, team, 0.02, 0.09);
+  ctx.fillStyle = INK;
+  for (const x of [-0.2, -0.04, 0.12]) ctx.fillRect(x, 0.04, 0.055, 0.05);
+  ctx.fillStyle = GOLD;
+  ctx.fillRect(-0.37, -0.1, 0.07, 0.06);
+}
+
+/** The ship from its bow (coming toward you) or its stern (sailing away). */
+function drawHullFromEnd(ctx: Ctx, team: TeamColors, stern: boolean): void {
+  const hull = () => {
+    ctx.beginPath();
+    if (stern) {
+      ctx.moveTo(-0.27, -0.15);
+      ctx.lineTo(0.27, -0.15);
+      ctx.quadraticCurveTo(0.29, 0.08, 0.16, 0.24);
+      ctx.lineTo(-0.16, 0.24);
+      ctx.quadraticCurveTo(-0.29, 0.08, -0.27, -0.15);
+    } else {
+      ctx.moveTo(-0.27, -0.1);
+      ctx.quadraticCurveTo(0, -0.2, 0.27, -0.1);
+      ctx.quadraticCurveTo(0.26, 0.16, 0, 0.29);
+      ctx.quadraticCurveTo(-0.26, 0.16, -0.27, -0.1);
+    }
+    ctx.closePath();
+  };
+  paintHull(ctx, hull, team, 0.03, 0.09);
+  if (stern) {
+    ctx.fillStyle = GOLD;
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 0.02;
+    for (const x of [-0.17, -0.045, 0.08]) {
+      ctx.fillRect(x, -0.09, 0.09, 0.075);
+      ctx.strokeRect(x, -0.09, 0.09, 0.075);
+    }
+  } else {
+    // The stem, and the bowsprit pointing at you.
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 0.03;
+    ctx.beginPath();
+    ctx.moveTo(0, -0.12);
+    ctx.lineTo(0, 0.27);
+    ctx.stroke();
+    ellipse(ctx, 0, -0.04, 0.05, 0.05);
+    ctx.fillStyle = GOLD;
+    ctx.fill();
+    ctx.stroke();
+  }
+}
+
+/** Foam behind a ship under way. */
+function drawWake(ctx: Ctx, facing: Facing, squash: number, time: number): void {
+  const [dx, dy] = { left: [1, 0], right: [-1, 0], front: [0, -1], back: [0, 1] }[facing] as [number, number];
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineCap = "round";
+  for (let i = 0; i < 3; i++) {
+    const t = (time * 1.6 + i / 3) % 1;
+    const far = 0.3 + t * 0.42;
+    const wide = 0.12 + t * 0.2;
+    ctx.globalAlpha = (1 - t) * 0.9;
+    ctx.lineWidth = 0.05;
+    ctx.beginPath();
+    for (const side of [-1, 1]) {
+      const at = (along: number, aside: number) =>
+        [dx * along + dy * aside * side, (dy * along + dx * aside * side) * squash] as const;
+      ctx.moveTo(...at(far, wide));
+      ctx.lineTo(...at(far + 0.12, wide + 0.05));
+    }
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+}
+
+/**
+ * A squad: a pirate ship on a ring of its color. It fills the cell around the
+ * origin, so what you see and what you click on is the same square; only the
+ * top of the mast sticks out.
  */
 export function drawSquad(ctx: Ctx, look: SquadLook, squash: number): void {
-  const { team, time } = look;
-  // The ring on the floor.
-  ellipse(ctx, 0.05, 0.09, 0.46, 0.44 * squash);
-  ctx.fillStyle = "rgba(20, 30, 40, 0.24)";
+  const { team, facing, time } = look;
+  ctx.lineJoin = "round";
+  if (look.moving) drawWake(ctx, facing, squash, time);
+  // The ring on the water, white and foamy so that a blue ship stands out too.
+  ellipse(ctx, 0, 0.07, 0.45, 0.4 * squash);
+  ctx.fillStyle = "rgba(255, 255, 255, 0.8)";
   ctx.fill();
-  ellipse(ctx, 0, 0.04, 0.42, 0.4 * squash);
-  ctx.fillStyle = team.main;
-  ctx.globalAlpha *= 0.5;
-  ctx.fill();
-  ctx.globalAlpha *= 2;
   if (look.selected) {
     ctx.strokeStyle = INK;
     ctx.lineWidth = 0.125;
     ctx.stroke();
     ctx.strokeStyle = GOLD;
-    ctx.lineWidth = 0.075;
+    ctx.lineWidth = 0.08;
     ctx.stroke();
   } else {
     ctx.strokeStyle = "#ffffff";
-    ctx.lineWidth = 0.075;
+    ctx.lineWidth = 0.09;
     ctx.stroke();
     ctx.strokeStyle = team.main;
-    ctx.lineWidth = 0.04;
+    ctx.lineWidth = 0.05;
     ctx.stroke();
   }
+  ellipse(ctx, 0.03, 0.2, 0.36, 0.13 * squash);
+  ctx.fillStyle = "rgba(20, 50, 80, 0.35)";
+  ctx.fill();
 
-  const step = (offset: number) => (look.walking ? Math.sin(time * 13 + offset) : 0);
-  const breathe = look.walking ? 0 : Math.sin(time * 2.4) * 0.008;
-  const up = look.carrying;
-  drawSailor(ctx, -0.2, 0.13 + breathe, 0.86, team, look.facing, step(0), up);
-  drawSailor(ctx, 0.2, 0.13 - breathe, 0.86, team, look.facing, step(2.1), false);
-  drawSailor(ctx, -0.02, 0.31 + breathe, 0.98, team, look.facing, step(4.2), up);
-  if (look.carrying) {
+  ctx.save();
+  ctx.translate(0, 0.08 + Math.sin(time * 2.2) * 0.012);
+  ctx.rotate(Math.sin(time * 1.7) * 0.025);
+  const sideways = facing === "left" || facing === "right";
+  const ahead = facing === "left" ? -1 : 1;
+  drawMast(ctx, time * 4);
+  if (sideways) {
     ctx.save();
-    ctx.translate(-0.17, -0.2 + step(1) * 0.012);
-    drawCrate(ctx, 0.36, squash);
+    ctx.scale(ahead, 1);
+    drawHullFromSide(ctx, team);
     ctx.restore();
   }
-  // Last, so neither heads nor cargo cover the number.
-  ctx.save();
-  ctx.translate(0.4, 0.14);
-  drawFlag(ctx, team, look.label, time * 4);
+  drawMainSail(ctx, team, look.label, sideways ? ahead * 0.03 : 0);
+  if (!sideways) drawHullFromEnd(ctx, team, facing === "back");
+  if (look.carrying) {
+    ctx.save();
+    // Low on the hull, so the number on the sail stays free.
+    ctx.translate(sideways ? ahead * -0.2 : -0.2, 0.21);
+    drawChest(ctx, 0.36, squash);
+    ctx.restore();
+  }
   ctx.restore();
 }
 
-/** Colors of the three kinds of wall pictures: built, planned, and refused. */
+/** Colors of the kinds of wall pictures: built, planned, and refused. */
 export interface WallPaint {
-  wood: readonly [string, string, string];
-  tip: string;
-  tipShade: string;
-  band: string;
+  body: readonly [light: string, middle: string, dark: string];
+  hoop: string;
+  lid: string;
+  rope: string;
   outline: string;
 }
 
-const WOOD = ["#c98d55", "#9c6235", "#6d3f20"] as const;
 export const WALL_PAINTS: Record<"p0" | "p1" | "plan" | "refused", WallPaint> = {
-  p0: { wood: WOOD, tip: "#4a97ff", tipShade: "#1d57b5", band: TEAMS[0].main, outline: INK },
-  p1: { wood: WOOD, tip: "#ff5a4f", tipShade: "#c02a24", band: TEAMS[1].main, outline: INK },
+  p0: { body: ["#5b9bff", "#2469dc", "#17479b"], hoop: "#ffffff", lid: "#a9cbff", rope: "#f3dcae", outline: INK },
+  p1: { body: ["#ff7468", "#e2382f", "#a3211b"], hoop: "#ffffff", lid: "#ffc0b5", rope: "#f3dcae", outline: INK },
   plan: {
-    wood: ["#ffffff", "#f4f7fb", "#c3d0de"],
-    tip: "#ffffff",
-    tipShade: "#c3d0de",
-    band: "#5f7488",
+    body: ["#ffffff", "#f1f5f9", "#bccad8"],
+    hoop: "#5f7488",
+    lid: "#ffffff",
+    rope: "#ffffff",
     outline: "#22313f",
   },
   refused: {
-    wood: ["#ff9d92", "#ee4a40", "#b3201c"],
-    tip: "#ff6a5e",
-    tipShade: "#a81a17",
-    band: "#7d100e",
-    outline: "#5c0b0a",
+    body: ["#e0463d", "#b3201c", "#7d100e"],
+    hoop: "#4d0907",
+    lid: "#ff8d83",
+    rope: "#7d100e",
+    outline: "#3d0605",
   },
 };
 
-export const STAKE_HEIGHT = 0.34;
-export const STAKE_RADIUS = 0.082;
+export const BARREL_HEIGHT = 0.27;
+export const BARREL_RADIUS = 0.112;
 
-/** One sharpened stake of a palisade, standing at the origin. */
-export function drawStake(ctx: Ctx, paint: WallPaint, height: number, squash: number): void {
-  const r = STAKE_RADIUS;
-  const shoulder = -height + 0.13;
+/** One floating barrel of a boom, standing in the water at the origin. */
+export function drawBarrel(ctx: Ctx, paint: WallPaint, squash: number): void {
+  const r = BARREL_RADIUS;
+  const h = BARREL_HEIGHT;
+  const flat = r * 0.72 * squash;
+  // Foam where it sits in the water.
+  ellipse(ctx, 0, 0.01, r * 1.38, flat * 1.45);
+  ctx.fillStyle = "rgba(255, 255, 255, 0.85)";
+  ctx.fill();
   const outline = () => {
     ctx.beginPath();
-    ctx.moveTo(-r, 0);
-    ctx.ellipse(0, 0, r, r * squash, 0, Math.PI, 0, true);
-    ctx.lineTo(r, shoulder);
-    ctx.lineTo(0, -height);
-    ctx.lineTo(-r, shoulder);
+    ctx.moveTo(-r * 0.86, 0);
+    ctx.quadraticCurveTo(-r * 1.22, -h / 2, -r * 0.86, -h);
+    ctx.ellipse(0, -h, r * 0.86, flat * 0.86, 0, Math.PI, 0);
+    ctx.quadraticCurveTo(r * 1.22, -h / 2, r * 0.86, 0);
+    ctx.ellipse(0, 0, r * 0.86, flat * 0.86, 0, 0, Math.PI);
     ctx.closePath();
   };
   outline();
-  ctx.fillStyle = paint.wood[1];
+  haloStroke(ctx, 0.028);
+  ctx.fillStyle = paint.body[1];
   ctx.fill();
-  ctx.fillStyle = paint.wood[0];
-  ctx.fillRect(-r, shoulder, r * 0.7, -shoulder);
-  ctx.fillStyle = paint.wood[2];
-  ctx.fillRect(r * 0.4, shoulder, r * 0.6, -shoulder);
-  // The painted tip and a rope of the team's color.
-  polygon(ctx, [
-    [-r, shoulder],
-    [0, -height],
-    [r * 0.25, shoulder + 0.02],
-  ]);
-  ctx.fillStyle = paint.tip;
-  ctx.fill();
-  polygon(ctx, [
-    [0, -height],
-    [r, shoulder],
-    [r * 0.25, shoulder + 0.02],
-  ]);
-  ctx.fillStyle = paint.tipShade;
-  ctx.fill();
-  ctx.fillStyle = paint.band;
-  ctx.fillRect(-r, -height * 0.45, r * 2, 0.1);
+  ctx.save();
+  ctx.clip();
+  ctx.fillStyle = paint.body[0];
+  ctx.fillRect(-r * 1.3, -h, r * 0.75, h * 1.5);
+  ctx.fillStyle = paint.body[2];
+  ctx.fillRect(r * 0.45, -h, r, h * 1.5);
+  ctx.strokeStyle = paint.hoop;
+  ctx.lineWidth = 0.042;
+  ctx.beginPath();
+  ctx.ellipse(0, -h * 0.42, r * 1.15, flat, 0, 0, Math.PI);
+  ctx.stroke();
+  ctx.restore();
   outline();
   ctx.strokeStyle = paint.outline;
-  ctx.lineWidth = 0.026;
+  ctx.lineWidth = 0.028;
   ctx.lineJoin = "round";
+  ctx.stroke();
+  ellipse(ctx, 0, -h, r * 0.8, flat * 0.8);
+  ctx.fillStyle = paint.lid;
+  ctx.fill();
+  ctx.lineWidth = 0.022;
   ctx.stroke();
 }
 
@@ -655,77 +764,28 @@ export function drawHibiscus(ctx: Ctx, size: number): void {
   }
 }
 
-/** A small sailing boat at anchor. */
-export function drawSloop(ctx: Ctx, size: number): void {
+/** The back fin of a shark cruising past. */
+export function drawSharkFin(ctx: Ctx, size: number): void {
   ctx.save();
   ctx.scale(size, size);
   ctx.lineJoin = "round";
   ctx.lineCap = "round";
-  ellipse(ctx, 0.02, 0.02, 0.56, 0.12);
-  ctx.fillStyle = "rgba(255, 255, 255, 0.75)";
-  ctx.fill();
-  // Mast, then the two sails.
-  ctx.strokeStyle = INK;
-  ctx.lineWidth = 0.07;
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.85)";
+  ctx.lineWidth = 0.05;
   ctx.beginPath();
-  ctx.moveTo(-0.04, -0.2);
-  ctx.lineTo(-0.04, -1.22);
+  ctx.moveTo(-0.5, 0.05);
+  ctx.quadraticCurveTo(0, 0.14, 0.42, 0.03);
   ctx.stroke();
-  ctx.strokeStyle = "#a87545";
-  ctx.lineWidth = 0.035;
-  ctx.stroke();
-  const sail = (points: readonly (readonly [number, number])[], bend: number, color: string) => {
-    const [a, b, c] = points as [readonly [number, number], readonly [number, number], readonly [number, number]];
-    ctx.beginPath();
-    ctx.moveTo(a[0], a[1]);
-    ctx.quadraticCurveTo((a[0] + b[0]) / 2 + bend, (a[1] + b[1]) / 2, b[0], b[1]);
-    ctx.lineTo(c[0], c[1]);
-    ctx.closePath();
-    ctx.fillStyle = color;
-    ctx.fill();
-    ctx.strokeStyle = INK;
-    ctx.lineWidth = 0.03;
-    ctx.stroke();
-  };
-  sail(
-    [
-      [0.01, -1.16],
-      [0.5, -0.32],
-      [0.01, -0.32],
-    ],
-    0.12,
-    "#fffaf0",
-  );
-  sail(
-    [
-      [-0.1, -1.05],
-      [-0.5, -0.32],
-      [-0.1, -0.32],
-    ],
-    -0.08,
-    "#ffd98a",
-  );
-  // Hull with a painted stripe.
-  const hull = () => {
-    ctx.beginPath();
-    ctx.moveTo(-0.52, -0.24);
-    ctx.quadraticCurveTo(0, -0.17, 0.58, -0.28);
-    ctx.quadraticCurveTo(0.5, 0, 0.3, 0.04);
-    ctx.lineTo(-0.34, 0.04);
-    ctx.quadraticCurveTo(-0.5, -0.04, -0.52, -0.24);
-    ctx.closePath();
-  };
-  hull();
-  ctx.fillStyle = "#9c6235";
+  ctx.beginPath();
+  ctx.moveTo(-0.24, 0.03);
+  ctx.quadraticCurveTo(-0.02, -0.18, 0.2, -0.46);
+  ctx.quadraticCurveTo(0.14, -0.16, 0.27, 0.02);
+  ctx.quadraticCurveTo(0, 0.09, -0.24, 0.03);
+  ctx.closePath();
+  ctx.fillStyle = "#5f7486";
   ctx.fill();
-  ctx.save();
-  ctx.clip();
-  ctx.fillStyle = "#ff9a76";
-  ctx.fillRect(-0.7, -0.3, 1.4, 0.13);
-  ctx.restore();
-  hull();
   ctx.strokeStyle = INK;
-  ctx.lineWidth = 0.035;
+  ctx.lineWidth = 0.04;
   ctx.stroke();
   ctx.restore();
 }

@@ -5,14 +5,14 @@ import { wallSegment } from "../shared/walls";
 import {
   GOLD,
   INK,
-  STAKE_HEIGHT,
-  STAKE_RADIUS,
+  BARREL_HEIGHT,
+  BARREL_RADIUS,
   TEAMS,
   WALL_PAINTS,
-  drawCrate,
+  drawChest,
   drawRefusedSign,
   drawSquad,
-  drawStake,
+  drawBarrel,
   ellipse,
   type Ctx,
   type Facing,
@@ -23,13 +23,13 @@ import { drawScenery, floorPath, floorRect, hasRoom, standAt } from "./scenery";
 import { toScreenCell, toScreenPoint, unitIndex, unitNumber, wallOpacity } from "./view";
 
 /** Each end of a wall is drawn this many cells short, so walls end to end show a gap. */
-const WALL_END_INSET = 0.15;
-/** Distance between the stakes of a wall, in cells. */
-const STAKE_SPACING = 0.155;
+const WALL_END_INSET = 0.18;
+/** Distance between the barrels of a wall, in cells. */
+const BARREL_SPACING = 0.27;
 /** A new wall drops into place for this long. */
 const WALL_DROP_MS = 180;
-/** How far in front of a cell's center a crate stands, so its picture sits in the middle of the cell. */
-const CRATE_FORWARD = 0.08;
+/** How far in front of a cell's center a chest stands, so its picture sits in the middle of the cell. */
+const CHEST_FORWARD = 0.17;
 
 export interface RenderView {
   config: GameConfig;
@@ -65,10 +65,10 @@ export function unitDrawPosition(config: GameConfig, unit: Unit, sinceSnapshotMs
   return { x: unit.x + (next.x - unit.x) * t, y: unit.y + (next.y - unit.y) * t };
 }
 
-/** Which way a unit's next step goes on screen. A unit standing still looks at you. */
-export function unitFacing(config: GameConfig, you: PlayerIndex, unit: Unit): Facing {
+/** Which way a unit's next step goes on screen, or `null` for a unit without one. */
+export function unitFacing(config: GameConfig, you: PlayerIndex, unit: Unit): Facing | null {
   const next = unit.path[0];
-  if (!next) return "front";
+  if (!next) return null;
   const from = toScreenPoint(config, you, unit);
   const to = toScreenPoint(config, you, next);
   if (to.x !== from.x) return to.x > from.x ? "right" : "left";
@@ -115,6 +115,8 @@ export class BoardRenderer {
   readonly #density: number;
   readonly #scenery: Layer;
   readonly #walls = new Map<string, WallPicture>();
+  /** Which way each ship last sailed, which is how it lies when it stops. */
+  readonly #facing = new Map<string, Facing>();
 
   constructor(camera: Camera, config: GameConfig, you: PlayerIndex, density: number) {
     this.#camera = camera;
@@ -153,7 +155,7 @@ export class BoardRenderer {
     const standing: { y: number; draw: () => void }[] = [];
     for (const pkg of match.packages) {
       const at = toScreenPoint(config, you, { x: pkg.x + 0.5, y: pkg.y + 0.5 });
-      standing.push({ y: at.y + CRATE_FORWARD, draw: () => this.#drawPackage(ctx, at) });
+      standing.push({ y: at.y + CHEST_FORWARD, draw: () => this.#drawPackage(ctx, at, seconds) });
     }
     const built = new Set<string>();
     for (const wall of match.walls) {
@@ -178,16 +180,22 @@ export class BoardRenderer {
     for (const unit of match.units) {
       const at = unitAt(unit);
       const moving = match.phase === "playing" && unit.path.length > 0;
+      const facing =
+        (moving ? unitFacing(config, you, unit) : null) ??
+        this.#facing.get(unit.id) ??
+        (unit.owner === you ? "right" : "left");
+      this.#facing.set(unit.id, facing);
       standing.push({
-        y: at.y + 0.3,
+        // On a shared cell your own ship goes on top, so its number stays in view.
+        y: at.y + (unit.owner === you ? 0.31 : 0.3),
         draw: () =>
           standAt(ctx, camera, at, (squash) =>
             drawSquad(
               ctx,
               {
                 team: TEAMS[unit.owner],
-                facing: moving ? unitFacing(config, you, unit) : "front",
-                walking: moving,
+                facing,
+                moving,
                 carrying: unit.carrying !== null,
                 label: unit.owner === you ? String(unitNumber(config, you, unitIndex(unit.id))) : null,
                 selected: unit.id === view.selectedUnitId,
@@ -207,14 +215,14 @@ export class BoardRenderer {
       const [a, b] = wallOnScreen(config, you, view.wallHover.wall);
       const middle = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
       standAt(ctx, camera, middle, () => {
-        ctx.translate(0, -STAKE_HEIGHT * 0.6);
+        ctx.translate(0, -BARREL_HEIGHT * 0.6);
         drawRefusedSign(ctx);
       });
     }
     for (const effect of view.effects) this.#drawEffect(ctx, effect, view.nowMs, view.calm);
   }
 
-  /** Sunlight moving on the water beside the island. */
+  /** Sunlight moving on the open water around the board. */
   #drawGlints(ctx: Ctx, seconds: number): void {
     const { width, height, cell } = this.#camera;
     ctx.lineCap = "round";
@@ -317,7 +325,7 @@ export class BoardRenderer {
     // The border a wall would close, so its place on the floor is exact.
     if (view.wallHover && match.phase === "playing" && (view.wallMode || view.wallHover.ok)) {
       trail(wallOnScreen(config, you, view.wallHover.wall));
-      // A dark edge, because white alone would get lost on the sand.
+      // A dark edge, because white alone would get lost on the light water.
       ctx.strokeStyle = view.wallHover.ok ? "rgba(34, 49, 63, 0.75)" : "rgba(120, 10, 8, 0.8)";
       ctx.lineWidth = (view.wallMode ? 13 : 9) * px;
       ctx.stroke();
@@ -352,12 +360,17 @@ export class BoardRenderer {
     }
   }
 
-  #drawPackage(ctx: Ctx, at: Cell): void {
-    standAt(ctx, this.#camera, { x: at.x, y: at.y + CRATE_FORWARD }, (squash) => {
-      ellipse(ctx, 0.06, 0.03, 0.36, 0.3 * squash);
-      ctx.fillStyle = "rgba(50, 35, 20, 0.28)";
+  /** A treasure chest that has come up from below, bobbing on a patch of foam. */
+  #drawPackage(ctx: Ctx, at: Cell, seconds: number): void {
+    standAt(ctx, this.#camera, { x: at.x, y: at.y + CHEST_FORWARD }, (squash) => {
+      ellipse(ctx, 0.01, 0, 0.42, 0.32 * squash);
+      ctx.fillStyle = "rgba(255, 255, 255, 0.9)";
       ctx.fill();
-      drawCrate(ctx, 0.46, squash);
+      ellipse(ctx, 0.02, 0.02, 0.34, 0.24 * squash);
+      ctx.fillStyle = "#6fd0dc";
+      ctx.fill();
+      ctx.translate(0, Math.sin(seconds * 2 + at.x * 1.9) * 0.014);
+      drawChest(ctx, 0.48, squash);
     });
   }
 
@@ -382,14 +395,14 @@ export class BoardRenderer {
   }
 
   /**
-   * Draws a wall as a row of stakes on the border it closes. It gets a layer
+   * Draws a wall as a row of barrels on a rope along the border it closes. It gets a layer
    * of its own because a fading wall must fade as a whole: drawn straight onto
-   * the board, each see-through stake would show the ones behind it.
+   * the board, each see-through barrel would show the ones behind it.
    */
   #paintWall(wall: WallPlacement, kind: keyof typeof WALL_PAINTS): WallPicture {
     const camera = this.#camera;
     const [from, to] = wallOnScreen(this.#config, this.#you, wall);
-    const corner = project(camera, { x: from.x, y: from.y }, STAKE_HEIGHT);
+    const corner = project(camera, { x: from.x, y: from.y }, BARREL_HEIGHT);
     const end = project(camera, to);
     const pad = camera.cell * 0.3;
     const x = Math.floor(Math.min(corner.x, end.x) - pad);
@@ -413,25 +426,34 @@ export class BoardRenderer {
           { x: to.x, y: to.y - inset },
         ];
     if (kind === "p0" || kind === "p1") {
-      const r = STAKE_RADIUS;
-      const reach = alongX ? 0.1 : 0.2;
+      const r = BARREL_RADIUS;
+      const reach = 0.12;
       floorPath(ctx, camera, [
         [a.x - r, a.y - r * 0.5],
         [b.x + r + (alongX ? reach : 0), a.y - r * 0.5],
-        [b.x + r + reach, b.y + r + 0.06],
-        [a.x - r + (alongX ? 0.05 : 0.02), b.y + r + 0.06],
+        [b.x + r + reach, b.y + r + 0.05],
+        [a.x - r + 0.04, b.y + r + 0.05],
       ]);
-      ctx.fillStyle = "rgba(40, 35, 20, 0.28)";
+      ctx.fillStyle = "rgba(12, 60, 90, 0.28)";
       ctx.fill();
     }
+    const paint = WALL_PAINTS[kind];
+    const [ropeFrom, ropeTo] = [project(camera, a, BARREL_HEIGHT * 0.5), project(camera, b, BARREL_HEIGHT * 0.5)];
+    ctx.beginPath();
+    ctx.moveTo(ropeFrom.x, ropeFrom.y);
+    ctx.lineTo(ropeTo.x, ropeTo.y);
+    ctx.strokeStyle = paint.outline;
+    ctx.lineWidth = camera.cell * 0.085;
+    ctx.stroke();
+    ctx.strokeStyle = paint.rope;
+    ctx.lineWidth = camera.cell * 0.045;
+    ctx.stroke();
     const length = alongX ? b.x - a.x : b.y - a.y;
-    const count = Math.round(length / STAKE_SPACING);
+    const count = Math.round(length / BARREL_SPACING);
     for (let i = 0; i <= count; i++) {
       const t = i / count;
       const at = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
-      // Uneven tops, the same every time the wall is drawn.
-      const tall = STAKE_HEIGHT - ((i * 7) % 3) * 0.022;
-      standAt(ctx, camera, at, (squash) => drawStake(ctx, WALL_PAINTS[kind], tall, squash));
+      standAt(ctx, camera, at, (squash) => drawBarrel(ctx, paint, squash));
     }
     return { layer, x, y, width, height };
   }

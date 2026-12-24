@@ -3,15 +3,17 @@ import { nextRandom } from "../shared/rng";
 import { isSpawnCell } from "../shared/game";
 import type { Cell, PlayerIndex } from "../shared/types";
 import {
+  INK,
   TEAMS,
   drawCoral,
   drawCornerPost,
-  drawCrate,
+  drawChest,
   drawHibiscus,
   drawPalm,
   drawParrot,
   drawRock,
-  drawSloop,
+  drawSharkFin,
+  drawTreasureMark,
   type Ctx,
 } from "./art";
 import { project, type Camera } from "./projection";
@@ -19,18 +21,21 @@ import { fromScreenCell } from "./view";
 
 /**
  * The parts of the picture that never change during a match: the sea, the
- * island the board lies on, its tiles, the two piers and the trees around it.
+ * lagoon the board lies in, the two piers and the islands around it.
  * render.ts draws them once into a layer of their own and copies that.
  */
 
-/** Thickness of the island's front, in cells. */
+/** How far the piers' decks reach away from the board, in cells. */
+const FAR_PIER = 0.42;
+const NEAR_PIER = 0.3;
+/** Height of the piers' decks above the water, in cells. */
 const FRONT = 0.42;
-/** Sand around the tiles, in cells. */
-const BEACH = 0.16;
 
 /** Two shades each, taking turns so cells are easy to count. */
-const SAND = ["#fdf1d0", "#f4e2b6"] as const;
-const SHALLOWS = ["#84e3dc", "#6fd8d4"] as const;
+const LAGOON = ["#b4eee7", "#a0e5df"] as const;
+const LAGOON_GAP = "#4fb3c0";
+const TREASURE_DEEP = ["#2b8fab", "#23839f"] as const;
+const TREASURE_GAP = "#0f5a76";
 
 type Point = readonly [x: number, y: number];
 
@@ -69,7 +74,7 @@ export function standAt(ctx: Ctx, camera: Camera, at: Cell, draw: (squash: numbe
   ctx.restore();
 }
 
-/** An island outline `grow` cells outside the board, with wobbly rounded sides. */
+/** The edge of the lagoon `grow` cells outside the board, with wobbly rounded sides. */
 function shore(camera: Camera, grow: number, wobble: number): Point[] {
   const { cols, rows } = camera;
   const points: Point[] = [];
@@ -89,12 +94,12 @@ function shore(camera: Camera, grow: number, wobble: number): Point[] {
 function drawSea(ctx: Ctx, camera: Camera, random: () => number): void {
   const { width, height, cell } = camera;
   const sea = ctx.createLinearGradient(0, 0, 0, height);
-  sea.addColorStop(0, "#6fe0dc");
-  sea.addColorStop(0.45, "#25bfd0");
-  sea.addColorStop(1, "#0d86bd");
+  sea.addColorStop(0, "#35b9d2");
+  sea.addColorStop(0.4, "#1792bf");
+  sea.addColorStop(1, "#0a5c96");
   ctx.fillStyle = sea;
   ctx.fillRect(0, 0, width, height);
-  ctx.strokeStyle = "rgba(255, 255, 255, 0.3)";
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.28)";
   ctx.lineCap = "round";
   ctx.lineWidth = Math.max(cell * 0.03, 1);
   for (let i = 0; i < 70; i++) {
@@ -107,191 +112,126 @@ function drawSea(ctx: Ctx, camera: Camera, random: () => number): void {
     ctx.quadraticCurveTo(x + w / 2, y + w * 0.4, x + w, y);
     ctx.stroke();
   }
-  // Shallow water around the island, brighter toward the shore, then foam.
+  // The board is a lagoon: the water gets lighter toward it.
   for (const [grow, color] of [
-    [1.15, "rgba(140, 236, 226, 0.28)"],
-    [0.8, "rgba(160, 242, 230, 0.4)"],
-    [0.52, "rgba(190, 248, 238, 0.6)"],
-    [0.36, "rgba(255, 255, 255, 0.9)"],
+    [0.95, "rgba(90, 214, 222, 0.28)"],
+    [0.62, "rgba(110, 224, 224, 0.4)"],
+    [0.34, "rgba(140, 232, 226, 0.65)"],
   ] as const) {
-    floorPath(ctx, camera, shore(camera, grow, 0.1));
+    floorPath(ctx, camera, shore(camera, grow, 0.12));
     ctx.fillStyle = color;
     ctx.fill();
   }
 }
 
-function drawTile(ctx: Ctx, camera: Camera, at: Cell, color: string): void {
-  floorRect(ctx, camera, at, 1, 1, 0.022);
+/** One cell of water, a little smaller than the cell so the gap draws the grid. */
+function drawTile(ctx: Ctx, camera: Camera, at: Cell, color: string, gap: string): void {
+  floorRect(ctx, camera, at, 1, 1);
+  ctx.fillStyle = gap;
+  ctx.fill();
+  floorRect(ctx, camera, at, 1, 1, 0.025);
   ctx.fillStyle = color;
   ctx.fill();
-  // Light comes from the upper left: a bright and a dark edge make it a slab.
-  const edge = (from: Point, via: Point, to: Point, style: string) => {
-    const [a, b, c] = [from, via, to].map(([x, y]) => project(camera, { x: at.x + x, y: at.y + y }));
-    ctx.beginPath();
-    ctx.moveTo(a!.x, a!.y);
-    ctx.lineTo(b!.x, b!.y);
-    ctx.lineTo(c!.x, c!.y);
-    ctx.strokeStyle = style;
-    ctx.lineWidth = Math.max(a!.scale * 0.035, 1);
-    ctx.stroke();
-  };
-  ctx.lineJoin = "miter";
-  edge([0.05, 0.95], [0.05, 0.05], [0.95, 0.05], "rgba(255, 255, 255, 0.6)");
-  edge([0.95, 0.05], [0.95, 0.95], [0.05, 0.95], "rgba(120, 80, 20, 0.16)");
 }
 
-/** Small things the sea left on the beach. Pale, so nothing here looks like cargo or a squad. */
-function drawBeachBits(ctx: Ctx, random: () => number, squash: number): void {
-  const kind = random();
-  ctx.lineCap = "round";
-  ctx.lineJoin = "round";
-  if (kind < 0.3) {
-    // Ripples blown into the sand.
-    ctx.strokeStyle = "rgba(190, 148, 84, 0.42)";
-    ctx.lineWidth = 0.022;
-    for (const y of [0, 0.07 * squash]) {
-      ctx.beginPath();
-      ctx.moveTo(-0.14 + y, y);
-      ctx.quadraticCurveTo(-0.07 + y, y - 0.05 * squash, y, y);
-      ctx.quadraticCurveTo(0.07 + y, y + 0.05 * squash, 0.14 + y, y);
-      ctx.stroke();
-    }
-  } else if (kind < 0.325) {
-    // Starfish.
+/** Waves on the water, and now and then a small fish under it. */
+function drawWaterBits(ctx: Ctx, random: () => number, squash: number, wave: string): void {
+  if (random() < 0.07) {
+    const turn = random() < 0.5 ? -1 : 1;
+    ctx.fillStyle = "rgba(20, 105, 135, 0.3)";
     ctx.beginPath();
-    for (let i = 0; i < 10; i++) {
-      const t = (i / 10) * Math.PI * 2 - 1.2;
-      const r = i % 2 === 0 ? 0.095 : 0.04;
-      ctx.lineTo(Math.cos(t) * r, Math.sin(t) * r * squash);
-    }
+    ctx.ellipse(0, 0, 0.09, 0.038 * squash, 0, 0, Math.PI * 2);
+    ctx.moveTo(-turn * 0.07, 0);
+    ctx.lineTo(-turn * 0.14, -0.04);
+    ctx.lineTo(-turn * 0.14, 0.04);
     ctx.closePath();
-    ctx.fillStyle = "#f7b3a0";
     ctx.fill();
-    ctx.strokeStyle = "#c98370";
-    ctx.lineWidth = 0.018;
-    ctx.stroke();
-  } else if (kind < 0.38) {
-    // Scallop shell.
-    ctx.beginPath();
-    ctx.moveTo(0, 0.05);
-    ctx.quadraticCurveTo(-0.1, 0, -0.07, -0.05);
-    ctx.quadraticCurveTo(0, -0.1, 0.07, -0.05);
-    ctx.quadraticCurveTo(0.1, 0, 0, 0.05);
-    ctx.fillStyle = "#fffaf0";
-    ctx.fill();
-    ctx.strokeStyle = "#c2a078";
-    ctx.lineWidth = 0.016;
-    ctx.stroke();
-    ctx.beginPath();
-    for (const x of [-0.035, 0, 0.035]) {
-      ctx.moveTo(0, 0.04);
-      ctx.lineTo(x, -0.06);
-    }
-    ctx.stroke();
-  } else if (kind < 0.44) {
-    // Beach grass.
-    ctx.strokeStyle = "#7fae5e";
-    ctx.lineWidth = 0.026;
-    for (const [dx, h] of [
-      [-0.09, 0.08],
-      [-0.03, 0.14],
-      [0.04, 0.13],
-      [0.1, 0.07],
-    ] as const) {
-      ctx.beginPath();
-      ctx.moveTo(dx * 0.3, 0);
-      ctx.quadraticCurveTo(dx * 0.5, -h, dx, -h);
-      ctx.stroke();
-    }
-  } else if (kind < 0.55) {
-    ctx.fillStyle = "#d9ba86";
-    ctx.beginPath();
-    ctx.ellipse(0, 0, 0.035, 0.026 * squash, 0, 0, Math.PI * 2);
-    ctx.fill();
+    return;
   }
-}
-
-/** Light playing on the shallow water. */
-function drawWaterBits(ctx: Ctx, random: () => number, squash: number): void {
-  const w = 0.1 + random() * 0.08;
-  ctx.strokeStyle = `rgba(255, 255, 255, ${0.45 + random() * 0.35})`;
+  const w = 0.09 + random() * 0.07;
+  ctx.strokeStyle = wave;
   ctx.lineCap = "round";
   ctx.lineWidth = 0.026;
   ctx.beginPath();
   ctx.moveTo(-w, 0);
-  ctx.quadraticCurveTo(-w / 2, -0.07 * squash, 0, 0);
-  ctx.quadraticCurveTo(w / 2, 0.07 * squash, w, 0);
+  ctx.quadraticCurveTo(-w / 2, -0.08 * squash, 0, 0);
+  ctx.quadraticCurveTo(w / 2, 0.08 * squash, w, 0);
   ctx.stroke();
 }
 
-/** The shadow of a palm leaf that hangs over the edge of the board, as one path so nothing gets darker twice. */
-function traceLeafShadow(ctx: Ctx, camera: Camera, root: Cell, angle: number, length: number): void {
-  const bend = 0.5;
-  /** A point on the leaf's curved middle, and the direction it runs there. */
-  const rib = (t: number) => {
-    const a = angle + bend * t;
-    return { x: root.x + Math.cos(a) * length * t, y: root.y + Math.sin(a) * length * t, a: angle + bend * t * 2 };
-  };
-  const leaflet = (x: number, y: number, a: number, long: number, wide: number) => {
-    const point = (along: number, aside: number): Cell =>
-      project(camera, {
-        x: x + Math.cos(a) * along - Math.sin(a) * aside,
-        y: y + Math.sin(a) * along + Math.cos(a) * aside,
-      });
-    const [from, left, tip, right] = [
-      point(0, 0),
-      point(long * 0.45, -wide),
-      point(long, 0),
-      point(long * 0.45, wide),
-    ] as const;
-    ctx.moveTo(from.x, from.y);
-    ctx.quadraticCurveTo(left.x, left.y, tip.x, tip.y);
-    ctx.quadraticCurveTo(right.x, right.y, from.x, from.y);
-  };
-  const pairs = 13;
-  for (let i = 0; i < pairs; i++) {
-    const t = (i + 0.5) / pairs;
-    const { x, y, a } = rib(t);
-    const long = length * (0.16 + 0.2 * Math.sin(Math.PI * (0.15 + t * 0.8)));
-    for (const side of [-1, 1]) leaflet(x, y, a + side * (1.05 - t * 0.5), long, 0.075);
-    leaflet(x, y, a, length / pairs + 0.05, 0.04);
+/** A row of floats on a rope between two floor points. */
+function drawFloats(ctx: Ctx, camera: Camera, from: Point, to: Point, count: number, colors: readonly string[]): void {
+  const a = project(camera, { x: from[0], y: from[1] });
+  const b = project(camera, { x: to[0], y: to[1] });
+  ctx.strokeStyle = "rgba(255, 246, 214, 0.95)";
+  ctx.lineWidth = camera.cell * 0.03;
+  ctx.beginPath();
+  ctx.moveTo(a.x, a.y);
+  ctx.lineTo(b.x, b.y);
+  ctx.stroke();
+  for (let i = 0; i <= count; i++) {
+    const t = i / count;
+    const at = { x: from[0] + (to[0] - from[0]) * t, y: from[1] + (to[1] - from[1]) * t };
+    standAt(ctx, camera, at, () => {
+      ctx.beginPath();
+      ctx.arc(0, -0.02, 0.055, 0, Math.PI * 2);
+      ctx.fillStyle = colors[i % colors.length]!;
+      ctx.fill();
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 0.02;
+      ctx.stroke();
+    });
   }
 }
 
-/** One cell of a home row: painted planks running away from you. */
-function drawDeck(ctx: Ctx, camera: Camera, at: Cell, colors: readonly [string, string]): void {
-  const planks = 4;
+/** The planks of a pier between two rows, with posts to tie ships to. */
+function drawPierDeck(ctx: Ctx, camera: Camera, from: number, to: number, paint: string): void {
+  const { cols } = camera;
+  const planks = cols * 4;
+  const reach = 0.16;
   for (let i = 0; i < planks; i++) {
-    floorRect(ctx, camera, { x: at.x + i / planks, y: at.y }, 1 / planks, 1);
-    ctx.fillStyle = colors[(i + at.x * planks) % 2]!;
+    const w = (cols + reach * 2) / planks;
+    floorRect(ctx, camera, { x: -reach + i * w, y: from }, w, to - from);
+    ctx.fillStyle = i % 2 === 0 ? "#c98f58" : "#bb8049";
     ctx.fill();
-    ctx.strokeStyle = "rgba(60, 40, 40, 0.28)";
+    ctx.strokeStyle = "rgba(60, 34, 16, 0.4)";
     ctx.lineWidth = Math.max(camera.cell * 0.018, 0.75);
     ctx.stroke();
   }
-  for (const y of [0.1, 0.9]) {
-    for (let i = 0; i < planks; i++) {
-      const p = project(camera, { x: at.x + (i + 0.5) / planks, y: at.y + y });
-      ctx.fillStyle = "rgba(60, 40, 40, 0.42)";
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, p.scale * 0.02, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }
-  // The border between two cells is stronger than the one between two planks.
-  floorRect(ctx, camera, at, 1, 1);
-  ctx.strokeStyle = "rgba(60, 40, 40, 0.5)";
-  ctx.lineWidth = Math.max(camera.cell * 0.03, 1);
+  floorRect(ctx, camera, { x: -reach, y: from }, cols + reach * 2, to - from);
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = camera.cell * 0.035;
   ctx.stroke();
+  for (let x = 1; x < cols; x += 2) {
+    standAt(ctx, camera, { x: x + 0.5, y: (from + to) / 2 }, (squash) => {
+      ctx.beginPath();
+      ctx.moveTo(-0.065, 0);
+      ctx.lineTo(-0.065, -0.16);
+      ctx.lineTo(0.065, -0.16);
+      ctx.lineTo(0.065, 0);
+      ctx.ellipse(0, 0, 0.065, 0.05 * squash, 0, 0, Math.PI);
+      ctx.closePath();
+      ctx.fillStyle = "#7a4824";
+      ctx.fill();
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 0.024;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.ellipse(0, -0.16, 0.085, 0.06 * squash, 0, 0, Math.PI * 2);
+      ctx.fillStyle = paint;
+      ctx.fill();
+      ctx.stroke();
+    });
+  }
 }
 
 /** The front of the near pier: a beam and the piles it stands on. */
-function drawPierFront(ctx: Ctx, camera: Camera, paint: string): void {
-  const { cols, rows } = camera;
+function drawPierFront(ctx: Ctx, camera: Camera, y: number, paint: string): void {
+  const { cols } = camera;
   for (let x = 0; x <= cols; x++) {
     const px = Math.min(Math.max(x, 0.12), cols - 0.12);
-    const top = project(camera, { x: px, y: rows });
-    const foot = project(camera, { x: px, y: rows }, -FRONT - 0.16);
+    const top = project(camera, { x: px, y });
+    const foot = project(camera, { x: px, y }, -FRONT - 0.16);
     const r = top.scale * 0.085;
     ctx.fillStyle = "rgba(255, 255, 255, 0.75)";
     ctx.beginPath();
@@ -305,8 +245,8 @@ function drawPierFront(ctx: Ctx, camera: Camera, paint: string): void {
     ctx.fillRect(top.x - r, top.y, r * 2, foot.y - top.y);
   }
   const beam = (from: number, to: number, color: string) => {
-    const a = project(camera, { x: -BEACH, y: rows }, from);
-    const b = project(camera, { x: cols + BEACH, y: rows }, to);
+    const a = project(camera, { x: -0.16, y }, from);
+    const b = project(camera, { x: cols + 0.16, y }, to);
     ctx.fillStyle = color;
     ctx.fillRect(a.x, a.y, b.x - a.x, b.y - a.y);
   };
@@ -327,69 +267,36 @@ export function drawScenery(ctx: Ctx, camera: Camera, config: GameConfig, you: P
   ctx.clearRect(0, 0, width, height);
   drawSea(ctx, camera, random);
 
-  // The island is a slab: its front first, then the sand on top.
-  const top = shore(camera, BEACH, 0.05);
-  floorPath(ctx, camera, top, -FRONT);
-  ctx.fillStyle = "#a97c49";
-  ctx.fill();
-  floorPath(ctx, camera, top, -FRONT * 0.5);
-  ctx.fillStyle = "#c99b60";
-  ctx.fill();
-  floorPath(ctx, camera, top);
-  ctx.fillStyle = "#e9cf96";
-  ctx.fill();
-
-  // Tiles: shallow water where the cargo washes up, and white sand everywhere else.
-  floorRect(ctx, camera, { x: 0, y: 0 }, cols, rows);
-  ctx.fillStyle = "#c9a468";
-  ctx.fill();
-  for (let y = 1; y < rows - 1; y++) {
+  // The board: deep water with crosses where the treasure turns up, each
+  // team's color in its harbor, and light lagoon water everywhere else.
+  const opponent = you === 0 ? 1 : 0;
+  for (let y = 0; y < rows; y++) {
     for (let x = 0; x < cols; x++) {
       const cell = fromScreenCell(config, you, { x, y });
-      const wet = cell !== null && isSpawnCell(config, cell);
-      drawTile(ctx, camera, { x, y }, (wet ? SHALLOWS : SAND)[(x + y) % 2]!);
-      for (let i = 0; i < 3; i++) {
-        const at = { x: x + 0.2 + random() * 0.6, y: y + 0.24 + random() * 0.6 };
-        standAt(ctx, camera, at, (squash) => (wet ? drawWaterBits : drawBeachBits)(ctx, random, squash));
+      const treasure = cell !== null && isSpawnCell(config, cell);
+      const harbor = y === 0 ? TEAMS[opponent].harbor : y === rows - 1 ? TEAMS[you].harbor : null;
+      const shades = treasure ? TREASURE_DEEP : (harbor ?? LAGOON);
+      drawTile(ctx, camera, { x, y }, shades[(x + y) % 2]!, treasure ? TREASURE_GAP : LAGOON_GAP);
+      const wave = treasure ? "rgba(170, 232, 240, 0.4)" : "rgba(255, 255, 255, 0.85)";
+      for (let i = 0; i < 2; i++) {
+        const at = { x: x + 0.2 + random() * 0.6, y: y + 0.2 + random() * 0.65 };
+        standAt(ctx, camera, at, (squash) => drawWaterBits(ctx, random, squash, wave));
+      }
+      if (treasure) {
+        standAt(ctx, camera, { x: x + 0.5, y: y + 0.52 }, (squash) => drawTreasureMark(ctx, squash));
       }
     }
   }
+  const sideFloats = ["#ffd23f", "#fffaf0"];
+  for (const x of [-0.08, cols + 0.08]) drawFloats(ctx, camera, [x, 0], [x, rows], rows * 2, sideFloats);
+  // Each harbor is roped off with floats in its team's color, just inside the row.
+  const rope = 0.07;
+  drawFloats(ctx, camera, [0, 1 - rope], [cols, 1 - rope], cols * 2, [TEAMS[opponent].main, "#fffaf0"]);
+  drawFloats(ctx, camera, [0, rows - 1 + rope], [cols, rows - 1 + rope], cols * 2, [TEAMS[you].main, "#fffaf0"]);
 
-  drawTideLines(ctx, camera, config, you);
-  ctx.save();
-  floorRect(ctx, camera, { x: 0, y: 0 }, cols, rows);
-  ctx.clip();
-  ctx.beginPath();
-  for (const [x, y, angle, length] of [
-    [-0.1, 1.2, 0.35, 2.3],
-    [-0.1, 1.3, 1.05, 2],
-    [cols + 0.1, rows - 3.4, 2.75, 2.4],
-    [cols + 0.1, rows - 3.2, 3.5, 1.9],
-  ] as const) {
-    traceLeafShadow(ctx, camera, { x, y }, angle, length);
-  }
-  ctx.fillStyle = "rgba(80, 66, 96, 0.13)";
-  ctx.fill("nonzero");
-  ctx.restore();
-
-  // The two piers: yours at the bottom, the opponent's at the top.
-  const opponent = you === 0 ? 1 : 0;
-  for (let x = 0; x < cols; x++) {
-    drawDeck(ctx, camera, { x, y: 0 }, TEAMS[opponent].deck);
-    drawDeck(ctx, camera, { x, y: rows - 1 }, TEAMS[you].deck);
-  }
-  const line = (y: number, color: string) => {
-    const a = project(camera, { x: 0, y });
-    const b = project(camera, { x: cols, y });
-    ctx.strokeStyle = color;
-    ctx.lineWidth = a.scale * 0.07;
-    ctx.beginPath();
-    ctx.moveTo(a.x, a.y);
-    ctx.lineTo(b.x, b.y);
-    ctx.stroke();
-  };
-  line(0.02, TEAMS[opponent].main);
-  drawPierFront(ctx, camera, TEAMS[you].main);
+  drawPierDeck(ctx, camera, -FAR_PIER, 0, TEAMS[opponent].main);
+  drawPierDeck(ctx, camera, rows, rows + NEAR_PIER, TEAMS[you].main);
+  drawPierFront(ctx, camera, rows + NEAR_PIER, TEAMS[you].main);
 
   // Warm light from the upper left and shade in the lower right corner.
   const light = ctx.createLinearGradient(0, 0, width, height);
@@ -403,12 +310,13 @@ export function drawScenery(ctx: Ctx, camera: Camera, config: GameConfig, you: P
     [-0.1, -1],
     [cols + 0.1, 1],
   ] as const) {
-    standAt(ctx, camera, { x, y: 0 }, () => drawCornerPost(ctx, TEAMS[opponent], toward));
+    standAt(ctx, camera, { x, y: -FAR_PIER / 2 }, () => drawCornerPost(ctx, TEAMS[opponent], toward));
     // Phones have no room beside the near corners.
-    if (hasRoom(camera)) standAt(ctx, camera, { x, y: rows }, () => drawCornerPost(ctx, TEAMS[you], toward));
+    if (hasRoom(camera))
+      standAt(ctx, camera, { x, y: rows + NEAR_PIER / 2 }, () => drawCornerPost(ctx, TEAMS[you], toward));
   }
   if (hasRoom(camera)) {
-    standAt(ctx, camera, { x: cols + 0.1, y: rows }, () => {
+    standAt(ctx, camera, { x: cols + 0.1, y: rows + NEAR_PIER / 2 }, () => {
       ctx.translate(0, -0.93);
       drawParrot(ctx, 0.5);
     });
@@ -420,33 +328,6 @@ export function drawScenery(ctx: Ctx, camera: Camera, config: GameConfig, you: P
 export function hasRoom(camera: Camera): boolean {
   const middle = project(camera, { x: 0, y: camera.rows / 2 });
   return middle.x > middle.scale;
-}
-
-/** Foam along both sides of the shallows, just inside the row so its borders stay sharp. */
-function drawTideLines(ctx: Ctx, camera: Camera, config: GameConfig, you: PlayerIndex): void {
-  const { cols, rows } = camera;
-  const wet = (y: number) => {
-    const cell = fromScreenCell(config, you, { x: Math.floor(cols / 2), y });
-    return cell !== null && isSpawnCell(config, cell);
-  };
-  const foam = (y: number, wobble: number) => {
-    ctx.beginPath();
-    for (let i = 0; i <= cols * 8; i++) {
-      const x = 0.03 + (i / (cols * 8)) * (cols - 0.06);
-      const p = project(camera, { x, y: y + Math.sin(x * 2.4 + wobble) * 0.028 + Math.sin(x * 5.3) * 0.016 });
-      if (i === 0) ctx.moveTo(p.x, p.y);
-      else ctx.lineTo(p.x, p.y);
-    }
-    ctx.strokeStyle = "rgba(255, 255, 255, 0.92)";
-    ctx.lineWidth = camera.cell * 0.05;
-    ctx.lineJoin = "round";
-    ctx.stroke();
-  };
-  for (let y = 0; y < rows; y++) {
-    if (!wet(y)) continue;
-    if (!wet(y - 1)) foam(y + 0.11, 0);
-    if (!wet(y + 1)) foam(y + 0.89, 2);
-  }
 }
 
 /** Trees, rocks and cargo beside the board. None of it stands on a cell. */
@@ -473,7 +354,7 @@ function drawSurroundings(ctx: Ctx, camera: Camera): void {
     coral(1.1, -0.72, 0.42, CORALS[0]);
     coral(cols - 1.6, -0.8, 0.5, CORALS[1]);
     coral(cols / 2 - 0.4, -0.85, 0.36, CORALS[2]);
-    standAt(ctx, camera, { x: 2.9, y: -0.46 }, () => drawSloop(ctx, 0.42));
+    standAt(ctx, camera, { x: 2.9, y: -0.68 }, () => drawSharkFin(ctx, 0.5));
     standAt(ctx, camera, { x: cols - 3.1, y: -0.6 }, () => drawRock(ctx, 0.28));
     return;
   }
@@ -489,10 +370,10 @@ function drawSurroundings(ctx: Ctx, camera: Camera): void {
   standAt(ctx, camera, { x: -1.6, y: 1.1 }, () => drawPalm(ctx, 1.1, -0.34));
   standAt(ctx, camera, { x: -1.3, y: 1.25 }, () => drawPalm(ctx, 1.55, 0.18));
   standAt(ctx, camera, { x: cols + 1.35, y: 2.6 }, () => drawPalm(ctx, 1.45, 0.12));
-  standAt(ctx, camera, { x: cols + 0.86, y: 2.95 }, (squash) => drawCrate(ctx, 0.3, squash));
+  standAt(ctx, camera, { x: cols + 0.86, y: 2.95 }, (squash) => drawChest(ctx, 0.34, squash));
   standAt(ctx, camera, { x: cols + 1.35, y: 3.05 }, () => drawHibiscus(ctx, 0.12));
   standAt(ctx, camera, { x: cols + 1.2, y: 0.35 }, () => drawRock(ctx, 0.42));
-  standAt(ctx, camera, { x: -1.02, y: 5.2 }, () => drawSloop(ctx, 0.86));
+  standAt(ctx, camera, { x: -0.95, y: 5.2 }, () => drawSharkFin(ctx, 0.8));
   standAt(ctx, camera, { x: cols + 0.85, y: 7.2 }, () => drawRock(ctx, 0.4));
   standAt(ctx, camera, { x: cols + 0.62, y: 7.5 }, () => drawRock(ctx, 0.24));
 }

@@ -20,9 +20,9 @@ export interface Framing {
   width: number;
   /** Space left and right of the nearest row. */
   side: number;
-  /** Space above the farthest row, for squads and trees standing there. */
+  /** Space above the farthest row, for the opponent's pier and the masts in front of it. */
   top: number;
-  /** Space below the nearest row, for the front of the island. */
+  /** Space below the nearest row, for your pier. */
   bottom: number;
   /** Width of a cell at the far edge of the board, as a share of one at the near edge. */
   farScale: number;
@@ -31,13 +31,13 @@ export interface Framing {
 }
 
 /** Computers and tablets: enough room to lean the camera well back. */
-export const WIDE: Framing = { width: 720, side: 0.8, top: 1.2, bottom: 0.75, farScale: 0.82, pitch: 0.95 };
+export const WIDE: Framing = { width: 720, side: 0.8, top: 1.2, bottom: 1, farScale: 0.82, pitch: 0.95 };
 
 /**
  * Phones: the board takes nearly the full width and the camera stays closer to
  * straight above, so the far cells are still big enough for a finger.
  */
-export const COMPACT: Framing = { width: 390, side: 0.2, top: 1, bottom: 0.65, farScale: 0.9, pitch: 1.05 };
+export const COMPACT: Framing = { width: 390, side: 0.2, top: 1.15, bottom: 0.95, farScale: 0.9, pitch: 1.05 };
 
 export interface Camera {
   /** Canvas size in pixels at full size. */
