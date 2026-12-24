@@ -25,12 +25,30 @@ h1 {
   display: flex;
   gap: 8px;
 }
+#game {
+  /*
+   * As wide as the page allows, but no taller than what fits on the screen
+   * with the score above it, so both home rows stay in view. main.ts sets the
+   * board's own size and shape.
+   */
+  --fit: min(100%, var(--board-width, 720px), max(600px, (100vh - 196px) * var(--board-aspect, 1.2)));
+}
+/* The sky over the sea at the top of the board, with a low sun behind the clock. */
 #hud {
+  box-sizing: border-box;
+  width: var(--fit);
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 8px;
-  margin: 8px 0;
+  margin: 8px auto 0;
+  padding: 8px 12px;
+  border-radius: 12px 12px 0 0;
+  background:
+    radial-gradient(circle at 50% 100%, #fff3b8 0 34px, rgb(255 226 140 / 0.65) 35px, transparent 110px),
+    linear-gradient(#4db8ec, #a9e6f2 65%, #d8f7ee);
+  /* The horizon. */
+  border-bottom: 2px solid #3fc3cc;
   font-variant-numeric: tabular-nums;
 }
 /* Signs in the colors of the board, the same in light and dark mode. */
@@ -76,16 +94,11 @@ h1 {
 }
 #board {
   display: block;
-  /*
-   * As large as the page allows, but no taller than what fits on the screen
-   * with the score above it, so both home rows stay in view. main.ts sets the
-   * board's own size and shape.
-   */
-  width: min(100%, var(--board-width, 720px), max(600px, (100vh - 180px) * var(--board-aspect, 1.2)));
+  width: var(--fit);
   height: auto;
   margin: 0 auto;
   cursor: pointer;
-  border-radius: 12px;
+  border-radius: 0 0 12px 12px;
   /* Fingers on the board move squads and draw walls, so keep the page still. */
   touch-action: none;
   user-select: none;
@@ -124,8 +137,12 @@ h1 {
     font-size: 1.2rem;
   }
   #hud {
+    /* Edge to edge like the board. */
+    width: calc(100% + 16px);
+    margin: 6px -8px 0;
+    padding: 6px 8px;
+    border-radius: 0;
     font-size: 0.9rem;
-    margin: 6px 0;
   }
   #hud .player,
   #clock {

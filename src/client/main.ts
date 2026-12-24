@@ -208,8 +208,9 @@ function startGame(room: string, playerId: string): void {
     const density = pixelRatio * stretch;
     canvas.width = Math.round(camera.width * density);
     canvas.height = Math.round(camera.height * density);
-    canvas.style.setProperty("--board-aspect", String(camera.width / camera.height));
-    canvas.style.setProperty("--board-width", `${camera.width}px`);
+    const { style } = $("game");
+    style.setProperty("--board-aspect", String(camera.width / camera.height));
+    style.setProperty("--board-width", `${camera.width}px`);
     board = { camera, renderer: new BoardRenderer(camera, config, you, density) };
   };
   phone.addEventListener("change", setUpBoard);

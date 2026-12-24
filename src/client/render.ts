@@ -284,9 +284,9 @@ export class BoardRenderer {
 
     if (view.hover && !view.wallMode && !view.drag) {
       cellRect(view.hover, 0.04);
-      ctx.fillStyle = "rgba(255, 255, 255, 0.34)";
+      ctx.fillStyle = "rgba(43, 60, 80, 0.16)";
       ctx.fill();
-      ctx.strokeStyle = "rgba(30, 50, 40, 0.55)";
+      ctx.strokeStyle = "rgba(34, 49, 63, 0.7)";
       ctx.lineWidth = 2 * px;
       ctx.stroke();
     }
@@ -317,8 +317,12 @@ export class BoardRenderer {
     // The border a wall would close, so its place on the floor is exact.
     if (view.wallHover && match.phase === "playing" && (view.wallMode || view.wallHover.ok)) {
       trail(wallOnScreen(config, you, view.wallHover.wall));
-      ctx.strokeStyle = view.wallHover.ok ? "rgba(255, 255, 255, 0.95)" : "rgba(214, 30, 24, 0.9)";
-      ctx.lineWidth = (view.wallMode ? 9 : 6) * px;
+      // A dark edge, because white alone would get lost on the sand.
+      ctx.strokeStyle = view.wallHover.ok ? "rgba(34, 49, 63, 0.75)" : "rgba(120, 10, 8, 0.8)";
+      ctx.lineWidth = (view.wallMode ? 13 : 9) * px;
+      ctx.stroke();
+      ctx.strokeStyle = view.wallHover.ok ? "#ffffff" : "#ff5a4f";
+      ctx.lineWidth = (view.wallMode ? 8 : 5) * px;
       ctx.stroke();
     }
 
