@@ -30,14 +30,14 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 
 const REJECTION_TEXT: Record<CommandRejection | "bad_message" | "rate_limited", string> = {
   not_playing: "試合中ではありません",
-  not_placing: "小隊を置けるのは開始前だけです",
-  not_your_home: "小隊は自陣（下の列）にだけ置けます",
-  unknown_unit: "その小隊はいません",
-  not_your_unit: "相手の小隊は動かせません",
+  not_placing: "船を置けるのは開始前だけです",
+  not_your_home: "船は自陣（下の列）にだけ置けます",
+  unknown_unit: "その船はありません",
+  not_your_unit: "相手の船は動かせません",
   out_of_bounds: "盤の外です",
   blocked: "ほかの壁と重なるか交差します",
-  occupied: "ほかの小隊がいるマスには置けません",
-  unit_crossing: "小隊が通っている途中の境界には置けません",
+  occupied: "ほかの船がいるマスには置けません",
+  unit_crossing: "船が通っている途中の境界には置けません",
   home_zone: "陣地の列の中には壁を置けません",
   no_stock: "壁のストックがありません",
   would_split_board: "盤を分断する置き方はできません",
@@ -515,8 +515,8 @@ function startGame(room: string, playerId: string): void {
       const seconds = Math.ceil(match.countdownRemainingMs / 1000);
       const how =
         lastPointerType === "mouse"
-          ? "自陣（下の列）のマスをクリックして小隊を置く"
-          : "小隊を自陣（下の列）のマスまでなぞって置く";
+          ? "自陣（下の列）のマスをクリックして船を置く"
+          : "船を自陣（下の列）のマスまでなぞって置く";
       return `${how} ・ 開始まで ${seconds}`;
     }
     return wallMode ? "壁モード: 壁を置きたいマスの境界をクリック（Esc で戻る）" : "";
