@@ -26,14 +26,14 @@ describe("seats", () => {
   it("tells a returning player from someone new", () => {
     const seats: Seats = [
       { kind: "human", playerId: "alice" },
-      { kind: "ai", bot: "simple", difficulty: "normal" },
+      { kind: "ai", bot: "simple" },
     ];
     expect(holdsSeat(seats, "alice")).toBe(true);
     expect(holdsSeat(seats, "bob")).toBe(false);
   });
 
   it("treats an AI seat as always ready", () => {
-    const seats: Seats = [null, { kind: "ai", bot: "simple", difficulty: "normal" }];
+    const seats: Seats = [null, { kind: "ai", bot: "simple" }];
     expect(seatsReady(seats, () => true)).toBe(false);
     claimHumanSeat(seats, "alice");
     expect(seatsReady(seats, (slot) => slot === 0)).toBe(true);
@@ -43,13 +43,13 @@ describe("seats", () => {
   it("frees the seat and vote of a person who left, but never an AI seat", () => {
     const seats: Seats = [
       { kind: "human", playerId: "alice" },
-      { kind: "ai", bot: "simple", difficulty: "hard" },
+      { kind: "ai", bot: "simple" },
     ];
     const votes: [boolean, boolean] = [true, false];
     addAiRematchVotes(seats, votes);
     expect(votes).toEqual([true, true]);
     expect(releaseDisconnected(seats, votes, () => false)).toBe(true);
-    expect(seats).toEqual([null, { kind: "ai", bot: "simple", difficulty: "hard" }]);
+    expect(seats).toEqual([null, { kind: "ai", bot: "simple" }]);
     expect(votes).toEqual([false, true]);
     // A newcomer can now take the free seat.
     expect(claimHumanSeat(seats, "bob")).toBe(0);
@@ -82,7 +82,7 @@ describe("restoring seats after a restart", () => {
   it("empties a room that would be left with only an AI", () => {
     const seats: Seats = [
       { kind: "human", playerId: "alice" },
-      { kind: "ai", bot: "simple", difficulty: "easy" },
+      { kind: "ai", bot: "simple" },
     ];
     const votes: [boolean, boolean] = [false, true];
     restoreSeats(seats, votes, () => false);
@@ -155,7 +155,7 @@ describe("watchDisconnects", () => {
   it("never applies to a match against an AI", () => {
     const at = watcher([
       { kind: "human", playerId: "alice" },
-      { kind: "ai", bot: "simple", difficulty: "normal" },
+      { kind: "ai", bot: "simple" },
     ]);
     at(0, [false, true]);
     expect(at(60_000, [false, true])).toBeNull();

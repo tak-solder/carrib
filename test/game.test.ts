@@ -147,9 +147,9 @@ describe("walls", () => {
     const { cfg, state } = playing();
     state.players[0].wallStock = 0;
     state.players[1].wallStock = 0;
-    // Player 0 keeps all three units at home, player 1 moves them out.
+    // Player 0 keeps every unit at home, player 1 moves them out.
     for (const u of state.units.filter((each) => each.owner === 1)) u.x = 7;
-    step(cfg, state, cfg.wall.regenMs / cfg.wall.homeRegenMultiplier[3]!);
+    step(cfg, state, cfg.wall.regenMs / cfg.wall.homeRegenMultiplier[cfg.unitsPerPlayer]!);
     expect(state.players[0].wallStock).toBe(1);
     expect(state.players[1].wallStock).toBe(0);
   });
@@ -196,10 +196,10 @@ describe("walls", () => {
   });
 
   it("regains walls at most twice as fast with every squad at home, by default", () => {
-    expect(config.wall.homeRegenMultiplier).toHaveLength(4);
+    expect(config.wall.homeRegenMultiplier).toHaveLength(config.unitsPerPlayer + 1);
     expect(config.wall.homeRegenMultiplier[0]).toBe(1);
-    expect(config.wall.homeRegenMultiplier[3]).toBe(2);
-    // With all three squads at home, one wall every 7.5 seconds.
+    expect(config.wall.homeRegenMultiplier[config.unitsPerPlayer]).toBe(2);
+    // With both squads at home, one wall every 7.5 seconds.
     const { cfg, state } = playing();
     state.players[0].wallStock = 0;
     step(cfg, state, 7_400);

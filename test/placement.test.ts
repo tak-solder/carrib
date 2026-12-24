@@ -33,9 +33,9 @@ describe("placing units before the match", () => {
     const state = createMatch(config, 1);
     const home1 = homeColumn(config, 1);
     expect(place(state, 0, "p0-u0", 0, 0)).toEqual({ ok: true });
-    expect(place(state, 1, "p1-u2", home1, config.boardHeight - 1)).toEqual({ ok: true });
+    expect(place(state, 1, "p1-u1", home1, config.boardHeight - 1)).toEqual({ ok: true });
     expect(unit(state, "p0-u0")).toMatchObject({ x: 0, y: 0 });
-    expect(unit(state, "p1-u2")).toMatchObject({ x: home1, y: config.boardHeight - 1 });
+    expect(unit(state, "p1-u1")).toMatchObject({ x: home1, y: config.boardHeight - 1 });
     // Placing again moves the unit again.
     expect(place(state, 0, "p0-u0", 0, 10)).toEqual({ ok: true });
     expect(unit(state, "p0-u0")).toMatchObject({ x: 0, y: 10 });
@@ -70,7 +70,6 @@ describe("placing units before the match", () => {
     step(config, state, config.countdownMs);
     const defaults = defaultPlacement(config, 0);
     expect(unit(state, "p0-u1")).toMatchObject(defaults[1]!);
-    expect(unit(state, "p0-u2")).toMatchObject(defaults[2]!);
     expect(unit(state, "p1-u0")).toMatchObject(defaultPlacement(config, 1)[0]!);
   });
 });

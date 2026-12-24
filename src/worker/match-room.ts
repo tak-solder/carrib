@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { ControllerDriver, type Controller, type Observation } from "../shared/ai";
 import { createSimpleBot } from "../shared/bots/simple";
-import { DEFAULT_CONFIG, type GameConfig } from "../shared/config";
+import { MODE_CONFIGS, parseGameMode, type GameConfig, type GameMode } from "../shared/config";
 import { applyCommand, createMatch, forfeit, step, toPublicState } from "../shared/game";
 import {
   HEARTBEAT_PING,
@@ -43,6 +43,8 @@ interface SavedRoom {
   match: MatchState | null;
   /** Who played that match. Missing in rooms saved before this was added. */
   matchPlayers?: MatchPlayers;
+  /** The room's rules. Missing in rooms saved before this was added. */
+  mode?: GameMode;
 }
 
 /** The player id of the person in each seat when the match started. */
@@ -71,7 +73,8 @@ const CONTROLLERS: Record<Extract<Seat, { kind: "ai" }>["bot"], () => Controller
  * players over WebSockets. Either seat can be a person or an AI opponent.
  */
 export class MatchRoom extends DurableObject<unknown> {
-  private readonly config: GameConfig = DEFAULT_CONFIG;
+  /** The room's rules, picked by the first person in an empty room. */
+  private mode: GameMode = "normal";
   /** Who holds each seat. During a match, seats stay reserved for a reload. */
   private seats: Seats = [null, null];
   private match: MatchState | null = null;
@@ -100,6 +103,7 @@ export class MatchRoom extends DurableObject<unknown> {
         this.rematchVotes = saved.rematchVotes;
         this.match = saved.match?.phase === "finished" ? saved.match : null;
         this.matchPlayers = saved.matchPlayers ?? [null, null];
+        this.mode = saved.mode ?? "normal";
       }
       // Sockets that survived hibernation are the most reliable record of who is here.
       for (const ws of this.ctx.getWebSockets()) {
@@ -113,6 +117,10 @@ export class MatchRoom extends DurableObject<unknown> {
         await this.ctx.storage.deleteAll();
       }
     });
+  }
+
+  private get config(): GameConfig {
+    return MODE_CONFIGS[this.mode];
   }
 
   override async fetch(request: Request): Promise<Response> {
@@ -132,10 +140,14 @@ export class MatchRoom extends DurableObject<unknown> {
     const [client, server] = [pair[0], pair[1]];
     this.ctx.acceptWebSocket(server);
 
+    // The first person in an empty room picks its rules (`?mode=easy`). Later
+    // visitors, rematches and reloads keep them.
+    if (!this.match && this.seats.every((s) => s === null)) this.mode = parseGameMode(params.get("mode"));
+
     // Testing hook for AI seats: the first visitor to an empty room can ask
     // for a bot opponent. There is no button for it yet.
     if (params.get("opponent") === "bot" && !this.match && this.seats.every((s) => s === null)) {
-      this.seats[1] = { kind: "ai", bot: "simple", difficulty: "normal" };
+      this.seats[1] = { kind: "ai", bot: "simple" };
     }
 
     // Someone who played the last match counts as returning even after
@@ -165,7 +177,7 @@ export class MatchRoom extends DurableObject<unknown> {
       }
     }
     server.serializeAttachment({ playerId, slot, connectedAtMs: Date.now() } satisfies SocketAttachment);
-    this.send(server, { type: "welcome", you: slot, config: this.config });
+    this.send(server, { type: "welcome", you: slot, mode: this.mode, config: this.config });
 
     if (!this.match && seatsReady(this.seats, (s) => this.isConnected(s))) this.startMatch();
     await this.save();
@@ -276,6 +288,7 @@ export class MatchRoom extends DurableObject<unknown> {
     this.emptySinceMs = null;
     this.disconnectWatch = null;
     this.matchPlayers = [null, null];
+    this.mode = "normal";
     this.resetDrivers();
     await this.ctx.storage.deleteAll();
   }
@@ -314,10 +327,7 @@ export class MatchRoom extends DurableObject<unknown> {
     for (const slot of SLOTS) {
       const seat = this.seats[slot];
       if (seat?.kind === "ai") {
-        this.drivers.set(
-          slot,
-          new ControllerDriver(CONTROLLERS[seat.bot](), this.config.aiDecisionIntervalMs[seat.difficulty]),
-        );
+        this.drivers.set(slot, new ControllerDriver(CONTROLLERS[seat.bot](), this.config.aiDecisionIntervalMs));
       }
     }
     this.stopLoop();
@@ -452,6 +462,7 @@ export class MatchRoom extends DurableObject<unknown> {
       rematchVotes: this.rematchVotes,
       match: this.match?.phase === "finished" ? this.match : null,
       matchPlayers: this.matchPlayers,
+      mode: this.mode,
     };
     await this.ctx.storage.put(STORAGE_KEY, saved);
   }

@@ -12,6 +12,11 @@
 
       <section id="lobby" hidden>
         <p>部屋を作って、表示されたリンクをもう1つのタブで開くと対戦できます。</p>
+        <fieldset id="mode-picker">
+          <legend>ルール（部屋を作る人が選ぶ）</legend>
+          <label><input type="radio" name="mode" value="normal" checked /> 通常（船2隻）</label>
+          <label><input type="radio" name="mode" value="easy" /> イージー（船1隻、荷物はゆっくり）</label>
+        </fieldset>
         <button id="create-room" type="button">部屋を作る</button>
         <form id="join-form">
           <input id="join-code" placeholder="部屋コード" maxlength="8" autocomplete="off" />
@@ -44,7 +49,7 @@
             <li>
               開始前のカウントダウン中は、船を選んで自陣のマスをクリックすると初期位置を変えられる（相手の配置は開始まで見えない。置かなければ中央に並ぶ）
             </li>
-            <li>1 / 2 / 3 キー、または自分の船をクリックして選ぶ</li>
+            <li>数字キー（1 / 2）、または自分の船をクリックして選ぶ</li>
             <li>
               マスを左クリックすると、選んだ船がそこへ向かう（荷物は通ると拾う。Shift
               を押しながらなら、ほかの船がいるマスにも向かう）
