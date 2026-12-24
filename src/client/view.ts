@@ -147,3 +147,76 @@ export function wallOpacity(wall: Wall, nowMs: number): number {
   const left = Math.min(Math.max((wall.expiresAtMs - nowMs) / WALL_FADE_MS, 0), 1);
   return WALL_MIN_OPACITY + (1 - WALL_MIN_OPACITY) * left;
 }
+
+/*
+ * Touch controls. On a touch screen there is no hover and no right-click, so
+ * one finger does everything by where it starts:
+ * - From a squad, drag to a cell and let go: the squad goes there.
+ * - From anywhere else, drag along a border: a two-cell wall snaps to the
+ *   nearest grid line and is placed when the finger lifts.
+ * - A tap without dragging works like a mouse click.
+ */
+
+const clamp = (v: number, lo: number, hi: number) => Math.min(Math.max(v, lo), hi);
+
+/** A finger that moves less than this far, in cells, taps instead of dragging. */
+export const TAP_SLOP = 0.3;
+
+/**
+ * A touch grabs a squad when it lands on the squad's square (the cell-sized
+ * square around where the squad is drawn), so drags that start next to a
+ * squad still draw walls.
+ */
+export const GRAB_REACH = 0.5;
+
+/** Whether a finger that went from `start` to `end` (screen, cell units) only tapped. */
+export function isTap(start: Cell, end: Cell): boolean {
+  return Math.max(Math.abs(end.x - start.x), Math.abs(end.y - start.y)) < TAP_SLOP;
+}
+
+/**
+ * The squad a touch at `touch` grabs: of the squads whose square holds the
+ * touch, the one nearest to it, so two squads side by side are told apart by
+ * which one the finger is closer to. `centers` are where the squads are drawn,
+ * as screen points in cell units. Returns the index into `centers`, or -1.
+ */
+export function grabbedUnit(centers: readonly Cell[], touch: Cell, reach = GRAB_REACH): number {
+  let best = -1;
+  let bestDistance = Infinity;
+  centers.forEach((c, i) => {
+    if (Math.max(Math.abs(c.x - touch.x), Math.abs(c.y - touch.y)) > reach) return;
+    const distance = Math.hypot(c.x - touch.x, c.y - touch.y);
+    if (distance < bestDistance) {
+      best = i;
+      bestDistance = distance;
+    }
+  });
+  return best;
+}
+
+/**
+ * The wall a finger stroke from `start` to `end` (screen, cell units) places.
+ * A stroke that runs more up and down than sideways draws a vertical line,
+ * otherwise a horizontal one. The wall snaps to the inner grid line of that
+ * direction nearest to the stroke, and is two cells long, centred on the grid
+ * point nearest to the middle of the stroke. Returns `null` for a stroke too
+ * short to tell its direction.
+ */
+export function wallFromStroke(config: GameConfig, you: PlayerIndex, start: Cell, end: Cell): WallPlacement | null {
+  if (isTap(start, end)) return null;
+  const { cols, rows } = screenSize(config);
+  const vertical = Math.abs(end.y - start.y) > Math.abs(end.x - start.x);
+  const mid = { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 };
+  const x = clamp(Math.round(mid.x), 1, cols - 1);
+  const y = clamp(Math.round(mid.y), 1, rows - 1);
+  const [a, b] = vertical
+    ? [
+        { x, y: y - 1 },
+        { x, y: y + 1 },
+      ]
+    : [
+        { x: x - 1, y },
+        { x: x + 1, y },
+      ];
+  return wallFromSegment(fromScreenPoint(config, you, a), fromScreenPoint(config, you, b));
+}
