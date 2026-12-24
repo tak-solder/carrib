@@ -95,23 +95,38 @@ describe("package spawning", () => {
     expect(spawnHistory(DEFAULT_CONFIG, 7)).not.toEqual(spawnHistory(DEFAULT_CONFIG, 8));
   });
 
-  it("spawns near the center, never on a home column, up to the board limit", () => {
+  it("spawns anywhere along the middle row and nowhere else, up to the board limit", () => {
     const cfg = DEFAULT_CONFIG;
-    const state = createMatch(cfg, 3);
-    const center = boardCenter(cfg);
-    step(cfg, state, cfg.countdownMs);
-    for (let i = 0; i < 20; i++) {
-      step(cfg, state, cfg.package.spawnIntervalMs);
-      expect(state.packages.length).toBeLessThanOrEqual(cfg.package.maxOnBoard);
-      for (const p of state.packages) {
-        expect(Math.abs(p.x - center.x)).toBeLessThanOrEqual(cfg.package.spawnRadius);
-        expect(Math.abs(p.y - center.y)).toBeLessThanOrEqual(cfg.package.spawnRadius);
-        expect(isAnyHomeCell(cfg, p)).toBe(false);
+    const seen = new Set<number>();
+    for (let seed = 1; seed <= 40; seed++) {
+      const state = createMatch(cfg, seed);
+      step(cfg, state, cfg.countdownMs);
+      for (let i = 0; i < 20; i++) {
+        step(cfg, state, cfg.package.spawnIntervalMs);
+        expect(state.packages.length).toBeLessThanOrEqual(cfg.package.maxOnBoard);
+        for (const p of state.packages) {
+          // The sixth of eleven rows, as far from one home as from the other.
+          expect(p.x).toBe(5);
+          seen.add(p.y);
+        }
       }
+      expect(state.packages).toHaveLength(cfg.package.maxOnBoard);
+      expect(new Set(state.packages.map((p) => p.y)).size).toBe(state.packages.length);
     }
-    expect(state.packages).toHaveLength(cfg.package.maxOnBoard);
-    const positions = new Set(state.packages.map((p) => `${p.x},${p.y}`));
-    expect(positions.size).toBe(state.packages.length);
+    expect([...seen].sort((a, b) => a - b)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  });
+
+  it("never spawns on a home row, however large the area", () => {
+    const cfg: GameConfig = {
+      ...DEFAULT_CONFIG,
+      package: { ...DEFAULT_CONFIG.package, spawnRowsFromMiddle: 99, spawnCellsToEachSide: 99, maxOnBoard: 200 },
+    };
+    const state = createMatch(cfg, 3);
+    state.units = [];
+    state.nextPackageSpawnAtMs = -200 * cfg.package.spawnIntervalMs;
+    step(cfg, state, cfg.countdownMs);
+    expect(state.packages).toHaveLength((cfg.boardWidth - 2) * cfg.boardHeight);
+    expect(state.packages.some((p) => isAnyHomeCell(cfg, p))).toBe(false);
   });
 
   it("keeps spawning on schedule after the board was full", () => {
@@ -129,7 +144,10 @@ describe("package spawning", () => {
   });
 
   it("skips cells that hold a unit, but not cells next to a wall", () => {
-    const cfg: GameConfig = { ...DEFAULT_CONFIG, package: { ...DEFAULT_CONFIG.package, spawnRadius: 0 } };
+    const cfg: GameConfig = {
+      ...DEFAULT_CONFIG,
+      package: { ...DEFAULT_CONFIG.package, spawnRowsFromMiddle: 0, spawnCellsToEachSide: 0 },
+    };
     const center = boardCenter(cfg);
     const blocked = createMatch(cfg, 3);
     Object.assign(blocked.units[0]!, center);

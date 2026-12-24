@@ -33,6 +33,16 @@ export function boardCenter(config: GameConfig): Cell {
   return { x: Math.floor(config.boardWidth / 2), y: Math.floor(config.boardHeight / 2) };
 }
 
+/** Whether packages can appear on a cell. Homes lie at both ends of `x`, so a row on screen is one `x`. */
+export function isSpawnCell(config: GameConfig, cell: Cell): boolean {
+  const center = boardCenter(config);
+  return (
+    Math.abs(cell.x - center.x) <= config.package.spawnRowsFromMiddle &&
+    Math.abs(cell.y - center.y) <= config.package.spawnCellsToEachSide &&
+    !isAnyHomeCell(config, cell)
+  );
+}
+
 /**
  * Where a player's units stand when the countdown begins: side by side in the
  * middle of their home zone. Units the player does not move stay here.
@@ -312,13 +322,11 @@ function spawnPackages(config: GameConfig, state: MatchState): void {
   while (state.elapsedMs >= state.nextPackageSpawnAtMs) {
     state.nextPackageSpawnAtMs += config.package.spawnIntervalMs;
     if (state.packages.length >= config.package.maxOnBoard) continue;
-    const center = boardCenter(config);
-    const r = config.package.spawnRadius;
     const candidates: Cell[] = [];
-    for (let y = center.y - r; y <= center.y + r; y++) {
-      for (let x = center.x - r; x <= center.x + r; x++) {
+    for (let y = 0; y < config.boardHeight; y++) {
+      for (let x = 0; x < config.boardWidth; x++) {
         const cell = { x, y };
-        if (!inBounds(size(config), cell) || isAnyHomeCell(config, cell)) continue;
+        if (!isSpawnCell(config, cell)) continue;
         const taken = state.packages.some((p) => sameCell(p, cell)) || state.units.some((u) => sameCell(u, cell));
         if (!taken) candidates.push(cell);
       }
