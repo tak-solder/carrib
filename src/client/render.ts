@@ -1,28 +1,35 @@
 import type { GameConfig } from "../shared/config";
 import { homeColumn } from "../shared/game";
-import type { Cell, PlayerIndex, PublicMatchState, Unit, WallPlacement } from "../shared/types";
+import type { Cell, PlayerIndex, PublicMatchState, Unit, Wall, WallPlacement } from "../shared/types";
 import { wallSegment } from "../shared/walls";
-import { screenSize, toScreenCell, toScreenPoint, unitIndex, unitNumber, wallOpacity } from "./view";
+import {
+  GOLD,
+  INK,
+  STAKE_HEIGHT,
+  STAKE_RADIUS,
+  TEAMS,
+  WALL_PAINTS,
+  drawCrate,
+  drawRefusedSign,
+  drawSquad,
+  drawStake,
+  ellipse,
+  type Ctx,
+  type Facing,
+} from "./art";
+import { EFFECT_MS, type RunningEffect } from "./effects";
+import { project, type Camera } from "./projection";
+import { drawScenery, floorPath, floorRect, hasRoom, standAt } from "./scenery";
+import { toScreenCell, toScreenPoint, unitIndex, unitNumber, wallOpacity } from "./view";
 
-export const CELL_SIZE = 48;
-const WALL_WIDTH = 7;
-/** Each end of a wall is drawn this many pixels short, so walls end to end show a gap. */
-const WALL_END_INSET = 7;
-
-const COLORS = {
-  grid: "#d4d4d8",
-  floor: "#fafafa",
-  home: ["#dbeafe", "#fee2e2"],
-  unit: ["#3b82f6", "#ef4444"],
-  wall: ["#1e3a8a", "#7f1d1d"],
-  package: "#f59e0b",
-  selection: "#111827",
-  hover: "rgba(17, 24, 39, 0.15)",
-  wallPreview: "rgba(17, 24, 39, 0.45)",
-  wallPreviewFaint: "rgba(17, 24, 39, 0.18)",
-  wallRefused: "rgba(220, 38, 38, 0.5)",
-  dragTarget: ["rgba(59, 130, 246, 0.35)", "rgba(239, 68, 68, 0.35)"],
-} as const;
+/** Each end of a wall is drawn this many cells short, so walls end to end show a gap. */
+const WALL_END_INSET = 0.15;
+/** Distance between the stakes of a wall, in cells. */
+const STAKE_SPACING = 0.155;
+/** A new wall drops into place for this long. */
+const WALL_DROP_MS = 180;
+/** How far in front of a cell's center a crate stands, so its picture sits in the middle of the cell. */
+const CRATE_FORWARD = 0.08;
 
 export interface RenderView {
   config: GameConfig;
@@ -43,6 +50,11 @@ export interface RenderView {
   drag: { unitId: string; target: Cell | null } | null;
   /** Milliseconds since this snapshot arrived, used to animate movement. */
   sinceSnapshotMs: number;
+  /** Pickups and deliveries to show, and the current time on their clock. */
+  effects: readonly RunningEffect[];
+  nowMs: number;
+  /** The player asked their system for less motion: leave out idle movement. */
+  calm: boolean;
 }
 
 /** Where a unit should be drawn, in cell coordinates, including part-way moves. */
@@ -53,170 +65,412 @@ export function unitDrawPosition(config: GameConfig, unit: Unit, sinceSnapshotMs
   return { x: unit.x + (next.x - unit.x) * t, y: unit.y + (next.y - unit.y) * t };
 }
 
-export function render(ctx: CanvasRenderingContext2D, view: RenderView): void {
-  const { config, match, you } = view;
-  const { cols, rows } = screenSize(config);
-  const w = cols * CELL_SIZE;
-  const h = rows * CELL_SIZE;
-  /** Pixel center of a board point given in cell units. */
-  const at = (point: Cell): Cell => {
-    const p = toScreenPoint(config, you, point);
-    return { x: p.x * CELL_SIZE, y: p.y * CELL_SIZE };
-  };
-  const centerOf = (cell: Cell): Cell => at({ x: cell.x + 0.5, y: cell.y + 0.5 });
-  /** Fills the screen square of a board cell, inset by `inset` pixels. */
-  const fillCell = (cell: Cell, inset = 0) => {
-    const s = toScreenCell(config, you, cell);
-    ctx.fillRect(s.x * CELL_SIZE + inset, s.y * CELL_SIZE + inset, CELL_SIZE - inset * 2, CELL_SIZE - inset * 2);
-  };
-  ctx.clearRect(0, 0, w, h);
+/** Which way a unit's next step goes on screen. A unit standing still looks at you. */
+export function unitFacing(config: GameConfig, you: PlayerIndex, unit: Unit): Facing {
+  const next = unit.path[0];
+  if (!next) return "front";
+  const from = toScreenPoint(config, you, unit);
+  const to = toScreenPoint(config, you, next);
+  if (to.x !== from.x) return to.x > from.x ? "right" : "left";
+  return to.y < from.y ? "back" : "front";
+}
 
-  // Floor and home zones: yours is the bottom row, the opponent's the top row.
-  ctx.fillStyle = COLORS.floor;
-  ctx.fillRect(0, 0, w, h);
-  for (const player of [0, 1] as const) {
-    ctx.fillStyle = COLORS.home[player];
-    for (let y = 0; y < config.boardHeight; y++) fillCell({ x: homeColumn(config, player), y });
+/** A wall's ends on screen, in cell units: the farther or left one first. */
+export function wallOnScreen(config: GameConfig, you: PlayerIndex, wall: WallPlacement): [Cell, Cell] {
+  const [a, b] = wallSegment(wall).map((p) => toScreenPoint(config, you, p)) as [Cell, Cell];
+  return a.y < b.y || (a.y === b.y && a.x < b.x) ? [a, b] : [b, a];
+}
+
+interface Layer {
+  canvas: HTMLCanvasElement;
+  ctx: Ctx;
+}
+
+function createLayer(width: number, height: number): Layer {
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.ceil(width);
+  canvas.height = Math.ceil(height);
+  return { canvas, ctx: canvas.getContext("2d")! };
+}
+
+/** A finished picture of a wall and where its top left corner goes, in canvas pixels. */
+interface WallPicture {
+  layer: Layer;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * Draws the board as seen through one camera, for one player. The scenery and
+ * the walls stand still, so they are drawn once and copied every frame; the
+ * squads, the cargo and the markers are drawn anew.
+ */
+export class BoardRenderer {
+  readonly #camera: Camera;
+  readonly #config: GameConfig;
+  readonly #you: PlayerIndex;
+  /** Canvas pixels per camera pixel. */
+  readonly #density: number;
+  readonly #scenery: Layer;
+  readonly #walls = new Map<string, WallPicture>();
+
+  constructor(camera: Camera, config: GameConfig, you: PlayerIndex, density: number) {
+    this.#camera = camera;
+    this.#config = config;
+    this.#you = you;
+    this.#density = density;
+    this.#scenery = createLayer(camera.width * density, camera.height * density);
+    this.#scenery.ctx.scale(density, density);
+    drawScenery(this.#scenery.ctx, camera, config, you);
   }
 
-  // Grid lines.
-  ctx.strokeStyle = COLORS.grid;
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  for (let x = 0; x <= cols; x++) {
-    ctx.moveTo(x * CELL_SIZE + 0.5, 0);
-    ctx.lineTo(x * CELL_SIZE + 0.5, h);
-  }
-  for (let y = 0; y <= rows; y++) {
-    ctx.moveTo(0, y * CELL_SIZE + 0.5);
-    ctx.lineTo(w, y * CELL_SIZE + 0.5);
-  }
-  ctx.stroke();
+  draw(ctx: Ctx, view: RenderView): void {
+    const { match } = view;
+    const camera = this.#camera;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = 1;
+    ctx.drawImage(this.#scenery.canvas, 0, 0);
+    ctx.setTransform(this.#density, 0, 0, this.#density, 0, 0);
+    const seconds = view.calm ? 0 : view.nowMs / 1000;
+    if (!view.calm) this.#drawGlints(ctx, seconds);
+    if (!match) return;
 
-  if (!match) return;
-  const animate = match.phase === "playing" ? view.sinceSnapshotMs : 0;
+    const config = this.#config;
+    const you = this.#you;
+    const animate = match.phase === "playing" ? view.sinceSnapshotMs : 0;
+    /** Match time now, moving on between snapshots like the units do. */
+    const matchMs = match.elapsedMs + animate;
+    const unitAt = (unit: Unit): Cell => {
+      const p = unitDrawPosition(config, unit, animate);
+      return toScreenPoint(config, you, { x: p.x + 0.5, y: p.y + 0.5 });
+    };
 
-  // Before the match, outline the cells you can place your units on.
-  if (match.phase === "countdown") {
-    ctx.strokeStyle = COLORS.unit[you];
-    ctx.lineWidth = 2;
-    ctx.setLineDash([6, 4]);
-    for (let y = 0; y < config.boardHeight; y++) {
-      const s = toScreenCell(config, you, { x: homeColumn(config, you), y });
-      ctx.strokeRect(s.x * CELL_SIZE + 4, s.y * CELL_SIZE + 4, CELL_SIZE - 8, CELL_SIZE - 8);
+    this.#drawFloorMarks(ctx, view, match, unitAt, seconds);
+
+    // Everything that stands on the floor, far to near, so near things cover far ones.
+    const standing: { y: number; draw: () => void }[] = [];
+    for (const pkg of match.packages) {
+      const at = toScreenPoint(config, you, { x: pkg.x + 0.5, y: pkg.y + 0.5 });
+      standing.push({ y: at.y + CRATE_FORWARD, draw: () => this.#drawPackage(ctx, at) });
     }
-    ctx.setLineDash([]);
+    const built = new Set<string>();
+    for (const wall of match.walls) {
+      const [a, b] = wallOnScreen(config, you, wall);
+      const kind = wall.owner === 0 ? "p0" : "p1";
+      built.add(wallKey(wall, kind));
+      standing.push({ y: (a.y + b.y) / 2, draw: () => this.#drawBuiltWall(ctx, wall, kind, matchMs, view.calm) });
+    }
+    if (view.wallHover && match.phase === "playing") {
+      const { wall, ok } = view.wallHover;
+      // Right-click places a wall without wall mode, so show it outside wall
+      // mode too, fainter, but only where it can go and only with the pointer
+      // near a border (main.ts leaves wallHover empty otherwise).
+      if (view.wallMode || ok) {
+        const [a, b] = wallOnScreen(config, you, wall);
+        const opacity = view.wallMode ? 0.8 : 0.5;
+        const kind = ok ? "plan" : "refused";
+        built.add(wallKey(wall, kind));
+        standing.push({ y: (a.y + b.y) / 2, draw: () => this.#copyWall(ctx, wall, kind, opacity, 0) });
+      }
+    }
+    for (const unit of match.units) {
+      const at = unitAt(unit);
+      const moving = match.phase === "playing" && unit.path.length > 0;
+      standing.push({
+        y: at.y + 0.3,
+        draw: () =>
+          standAt(ctx, camera, at, (squash) =>
+            drawSquad(
+              ctx,
+              {
+                team: TEAMS[unit.owner],
+                facing: moving ? unitFacing(config, you, unit) : "front",
+                walking: moving,
+                carrying: unit.carrying !== null,
+                label: unit.owner === you ? String(unitNumber(config, you, unitIndex(unit.id))) : null,
+                selected: unit.id === view.selectedUnitId,
+                time: seconds + (unit.owner * 3 + unitIndex(unit.id)) * 0.7,
+              },
+              squash,
+            ),
+          ),
+      });
+    }
+    standing.sort((p, q) => p.y - q.y);
+    for (const thing of standing) thing.draw();
+    // Forget pictures of walls that are gone.
+    for (const key of this.#walls.keys()) if (!built.has(key)) this.#walls.delete(key);
+
+    if (view.wallMode && view.wallHover?.ok === false && match.phase === "playing") {
+      const [a, b] = wallOnScreen(config, you, view.wallHover.wall);
+      const middle = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      standAt(ctx, camera, middle, () => {
+        ctx.translate(0, -STAKE_HEIGHT * 0.6);
+        drawRefusedSign(ctx);
+      });
+    }
+    for (const effect of view.effects) this.#drawEffect(ctx, effect, view.nowMs, view.calm);
   }
 
-  if (view.hover && !view.wallMode && !view.drag) {
-    ctx.fillStyle = COLORS.hover;
-    fillCell(view.hover);
-  }
-
-  /** Draws a wall as a thick line on the borders it closes, a little short at both ends. */
-  const strokeWall = (wall: WallPlacement, color: string, width: number) => {
-    const [a, b] = wallSegment(wall).map(at) as [Cell, Cell];
-    const length = Math.hypot(b.x - a.x, b.y - a.y);
-    const ux = (b.x - a.x) / length;
-    const uy = (b.y - a.y) / length;
-    ctx.strokeStyle = color;
-    ctx.lineWidth = width;
+  /** Sunlight moving on the water beside the island. */
+  #drawGlints(ctx: Ctx, seconds: number): void {
+    const { width, height, cell } = this.#camera;
     ctx.lineCap = "round";
-    ctx.beginPath();
-    ctx.moveTo(a.x + ux * WALL_END_INSET, a.y + uy * WALL_END_INSET);
-    ctx.lineTo(b.x - ux * WALL_END_INSET, b.y - uy * WALL_END_INSET);
-    ctx.stroke();
-    ctx.lineCap = "butt";
-  };
-
-  for (const pkg of match.packages) {
-    const c = centerOf(pkg);
-    ctx.fillStyle = COLORS.package;
-    ctx.fillRect(c.x - 10, c.y - 10, 20, 20);
-  }
-
-  // Planned paths for your own units.
-  ctx.setLineDash([4, 4]);
-  ctx.lineWidth = 2;
-  for (const unit of match.units) {
-    if (unit.owner !== you || unit.path.length === 0) continue;
-    const start = centerOf(unitDrawPosition(config, unit, animate));
-    ctx.strokeStyle = COLORS.unit[unit.owner];
-    ctx.beginPath();
-    ctx.moveTo(start.x, start.y);
-    for (const cell of unit.path) {
-      const c = centerOf(cell);
-      ctx.lineTo(c.x, c.y);
-    }
-    ctx.stroke();
-  }
-  ctx.setLineDash([]);
-
-  // Match time now, moving on between snapshots like the units do.
-  const nowMs = match.elapsedMs + animate;
-  for (const wall of match.walls) {
-    ctx.globalAlpha = wallOpacity(wall, nowMs);
-    strokeWall(wall, COLORS.wall[wall.owner], WALL_WIDTH);
-  }
-  ctx.globalAlpha = 1;
-
-  // Where a wall would go. Right-click places one without wall mode, so show
-  // it faintly outside wall mode too, but only where it can go and only with
-  // the pointer near a border (main.ts leaves wallHover empty otherwise).
-  if (view.wallHover && match.phase === "playing") {
-    const { wall, ok } = view.wallHover;
-    if (view.wallMode) strokeWall(wall, ok ? COLORS.wallPreview : COLORS.wallRefused, WALL_WIDTH);
-    else if (ok) strokeWall(wall, COLORS.wallPreviewFaint, WALL_WIDTH);
-  }
-
-  // The cell a dragged squad is headed for. The finger covers the cell
-  // itself, so a line from the squad to it shows the way too.
-  const dragged = view.drag && match.units.find((u) => u.id === view.drag?.unitId);
-  if (dragged && view.drag?.target) {
-    const target = view.drag.target;
-    const s = toScreenCell(config, you, target);
-    ctx.fillStyle = COLORS.dragTarget[dragged.owner];
-    fillCell(target);
-    ctx.strokeStyle = COLORS.unit[dragged.owner];
-    ctx.lineWidth = 3;
-    ctx.strokeRect(s.x * CELL_SIZE + 1.5, s.y * CELL_SIZE + 1.5, CELL_SIZE - 3, CELL_SIZE - 3);
-    const from = centerOf(unitDrawPosition(config, dragged, animate));
-    const to = centerOf(target);
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.moveTo(from.x, from.y);
-    ctx.lineTo(to.x, to.y);
-    ctx.stroke();
-  }
-
-  const radius = CELL_SIZE * 0.32;
-  for (const unit of match.units) {
-    const c = centerOf(unitDrawPosition(config, unit, animate));
-    ctx.fillStyle = COLORS.unit[unit.owner];
-    ctx.beginPath();
-    ctx.arc(c.x, c.y, radius, 0, Math.PI * 2);
-    ctx.fill();
-    if (unit.id === view.selectedUnitId) {
-      ctx.strokeStyle = COLORS.selection;
-      ctx.lineWidth = 3;
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = Math.max(cell * 0.035, 1);
+    // Phones have no water beside the board, only above it.
+    const beside = hasRoom(this.#camera);
+    for (let i = 0; i < 12; i++) {
+      const glow = Math.sin(seconds * 1.3 + i * 2.1);
+      if (glow <= 0) continue;
+      // Two thirds along the far water, the rest down both sides.
+      const far = i % 3 !== 0;
+      if (!far && !beside) continue;
+      const x = far ? width * (0.14 + ((i * 0.618) % 1) * 0.72) : i % 2 === 0 ? cell * 0.35 : width - cell * 0.35;
+      const y = far ? cell * (0.12 + (i % 4) * 0.09) : height * (0.35 + i * 0.05);
+      const reach = cell * 0.08 * glow;
+      ctx.globalAlpha = glow * 0.8;
+      ctx.beginPath();
+      ctx.moveTo(x - reach, y);
+      ctx.lineTo(x + reach, y);
+      ctx.moveTo(x, y - reach * 0.6);
+      ctx.lineTo(x, y + reach * 0.6);
       ctx.stroke();
     }
-    if (unit.owner === you) {
-      ctx.fillStyle = "#ffffff";
-      ctx.font = "bold 15px system-ui, sans-serif";
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.fillText(String(unitNumber(config, you, unitIndex(unit.id))), c.x, c.y);
+    ctx.globalAlpha = 1;
+  }
+
+  /** Highlights, paths and targets: everything painted on the floor. */
+  #drawFloorMarks(
+    ctx: Ctx,
+    view: RenderView,
+    match: PublicMatchState,
+    unitAt: (unit: Unit) => Cell,
+    seconds: number,
+  ): void {
+    const camera = this.#camera;
+    const config = this.#config;
+    const you = this.#you;
+    const px = camera.cell / 48;
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
+    const cellRect = (cell: Cell, inset: number) =>
+      floorRect(ctx, camera, toScreenCell(config, you, cell), 1, 1, inset);
+    const centerOf = (cell: Cell) => toScreenPoint(config, you, { x: cell.x + 0.5, y: cell.y + 0.5 });
+    const trail = (points: readonly Cell[]) => {
+      ctx.beginPath();
+      points.forEach((point, i) => {
+        const p = project(camera, point);
+        if (i === 0) ctx.moveTo(p.x, p.y);
+        else ctx.lineTo(p.x, p.y);
+      });
+    };
+
+    // Before the match, outline the cells you can place your units on.
+    if (match.phase === "countdown") {
+      ctx.setLineDash([6 * px, 6 * px]);
+      ctx.lineDashOffset = -seconds * 14 * px;
+      for (let y = 0; y < config.boardHeight; y++) {
+        cellRect({ x: homeColumn(config, you), y }, 0.09);
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 3 * px;
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+      ctx.lineDashOffset = 0;
     }
-    if (unit.carrying !== null) {
-      // A small badge on the unit's corner, so the number stays readable.
-      const bx = c.x + radius * 0.55;
-      const by = c.y - radius * 1.15;
-      ctx.fillStyle = COLORS.package;
-      ctx.strokeStyle = COLORS.selection;
-      ctx.lineWidth = 1.5;
-      ctx.fillRect(bx, by, 12, 12);
-      ctx.strokeRect(bx, by, 12, 12);
+
+    if (view.hover && !view.wallMode && !view.drag) {
+      cellRect(view.hover, 0.04);
+      ctx.fillStyle = "rgba(255, 255, 255, 0.34)";
+      ctx.fill();
+      ctx.strokeStyle = "rgba(30, 50, 40, 0.55)";
+      ctx.lineWidth = 2 * px;
+      ctx.stroke();
+    }
+
+    // Planned paths for your own units, with a mark where each one ends.
+    for (const unit of match.units) {
+      const last = unit.path.at(-1);
+      if (unit.owner !== you || !last) continue;
+      trail([unitAt(unit), ...unit.path.map(centerOf)]);
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.85)";
+      ctx.lineWidth = 6 * px;
+      ctx.stroke();
+      ctx.setLineDash([5 * px, 7 * px]);
+      ctx.strokeStyle = TEAMS[you].main;
+      ctx.lineWidth = 3 * px;
+      ctx.stroke();
+      ctx.setLineDash([]);
+      standAt(ctx, camera, centerOf(last), (squash) => {
+        ellipse(ctx, 0, 0, 0.16, 0.16 * squash);
+        ctx.fillStyle = "#ffffff";
+        ctx.fill();
+        ellipse(ctx, 0, 0, 0.105, 0.105 * squash);
+        ctx.fillStyle = TEAMS[you].main;
+        ctx.fill();
+      });
+    }
+
+    // The border a wall would close, so its place on the floor is exact.
+    if (view.wallHover && match.phase === "playing" && (view.wallMode || view.wallHover.ok)) {
+      trail(wallOnScreen(config, you, view.wallHover.wall));
+      ctx.strokeStyle = view.wallHover.ok ? "rgba(255, 255, 255, 0.95)" : "rgba(214, 30, 24, 0.9)";
+      ctx.lineWidth = (view.wallMode ? 9 : 6) * px;
+      ctx.stroke();
+    }
+
+    // The cell a dragged squad is headed for. The finger covers the cell
+    // itself, so a line from the squad to it shows the way too.
+    const dragged = view.drag && match.units.find((u) => u.id === view.drag?.unitId);
+    if (dragged && view.drag?.target) {
+      const team = TEAMS[dragged.owner];
+      cellRect(view.drag.target, 0.03);
+      ctx.fillStyle = team.main;
+      ctx.globalAlpha = 0.45;
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 5 * px;
+      ctx.stroke();
+      ctx.strokeStyle = team.main;
+      ctx.lineWidth = 3 * px;
+      ctx.stroke();
+      trail([unitAt(dragged), centerOf(view.drag.target)]);
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 7 * px;
+      ctx.stroke();
+      ctx.strokeStyle = team.main;
+      ctx.lineWidth = 4 * px;
+      ctx.stroke();
     }
   }
+
+  #drawPackage(ctx: Ctx, at: Cell): void {
+    standAt(ctx, this.#camera, { x: at.x, y: at.y + CRATE_FORWARD }, (squash) => {
+      ellipse(ctx, 0.06, 0.03, 0.36, 0.3 * squash);
+      ctx.fillStyle = "rgba(50, 35, 20, 0.28)";
+      ctx.fill();
+      drawCrate(ctx, 0.46, squash);
+    });
+  }
+
+  #drawBuiltWall(ctx: Ctx, wall: Wall, kind: "p0" | "p1", matchMs: number, calm: boolean): void {
+    const { lifetimeMs } = this.#config.wall;
+    const age = wall.expiresAtMs === null || lifetimeMs === null ? Infinity : matchMs - (wall.expiresAtMs - lifetimeMs);
+    const drop = calm ? 0 : 1 - Math.min(Math.max(age / WALL_DROP_MS, 0), 1);
+    this.#copyWall(ctx, wall, kind, wallOpacity(wall, matchMs), drop * drop * 0.6);
+  }
+
+  /** Puts a wall on the board, `lift` cells above the floor. */
+  #copyWall(ctx: Ctx, wall: WallPlacement, kind: keyof typeof WALL_PAINTS, opacity: number, lift: number): void {
+    const key = wallKey(wall, kind);
+    let picture = this.#walls.get(key);
+    if (!picture) {
+      picture = this.#paintWall(wall, kind);
+      this.#walls.set(key, picture);
+    }
+    ctx.globalAlpha = opacity;
+    ctx.drawImage(picture.layer.canvas, picture.x, picture.y - lift * this.#camera.cell, picture.width, picture.height);
+    ctx.globalAlpha = 1;
+  }
+
+  /**
+   * Draws a wall as a row of stakes on the border it closes. It gets a layer
+   * of its own because a fading wall must fade as a whole: drawn straight onto
+   * the board, each see-through stake would show the ones behind it.
+   */
+  #paintWall(wall: WallPlacement, kind: keyof typeof WALL_PAINTS): WallPicture {
+    const camera = this.#camera;
+    const [from, to] = wallOnScreen(this.#config, this.#you, wall);
+    const corner = project(camera, { x: from.x, y: from.y }, STAKE_HEIGHT);
+    const end = project(camera, to);
+    const pad = camera.cell * 0.3;
+    const x = Math.floor(Math.min(corner.x, end.x) - pad);
+    const y = Math.floor(corner.y - pad);
+    const width = Math.ceil(Math.max(corner.x, end.x) + pad) - x;
+    const height = Math.ceil(end.y + pad) - y;
+    const layer = createLayer(width * this.#density, height * this.#density);
+    const { ctx } = layer;
+    ctx.scale(this.#density, this.#density);
+    ctx.translate(-x, -y);
+
+    const alongX = from.y === to.y;
+    const inset = WALL_END_INSET;
+    const [a, b] = alongX
+      ? [
+          { x: from.x + inset, y: from.y },
+          { x: to.x - inset, y: to.y },
+        ]
+      : [
+          { x: from.x, y: from.y + inset },
+          { x: to.x, y: to.y - inset },
+        ];
+    if (kind === "p0" || kind === "p1") {
+      const r = STAKE_RADIUS;
+      const reach = alongX ? 0.1 : 0.2;
+      floorPath(ctx, camera, [
+        [a.x - r, a.y - r * 0.5],
+        [b.x + r + (alongX ? reach : 0), a.y - r * 0.5],
+        [b.x + r + reach, b.y + r + 0.06],
+        [a.x - r + (alongX ? 0.05 : 0.02), b.y + r + 0.06],
+      ]);
+      ctx.fillStyle = "rgba(40, 35, 20, 0.28)";
+      ctx.fill();
+    }
+    const length = alongX ? b.x - a.x : b.y - a.y;
+    const count = Math.round(length / STAKE_SPACING);
+    for (let i = 0; i <= count; i++) {
+      const t = i / count;
+      const at = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+      // Uneven tops, the same every time the wall is drawn.
+      const tall = STAKE_HEIGHT - ((i * 7) % 3) * 0.022;
+      standAt(ctx, camera, at, (squash) => drawStake(ctx, WALL_PAINTS[kind], tall, squash));
+    }
+    return { layer, x, y, width, height };
+  }
+
+  /** A burst of sparks for a pickup, and the points rising for a delivery. */
+  #drawEffect(ctx: Ctx, effect: RunningEffect, nowMs: number, calm: boolean): void {
+    const t = (nowMs - effect.startedAt) / EFFECT_MS;
+    if (t < 0 || t >= 1) return;
+    const at = toScreenPoint(this.#config, this.#you, { x: effect.at.x + 0.5, y: effect.at.y + 0.5 });
+    standAt(ctx, this.#camera, at, (squash) => {
+      const out = 1 - (1 - t) ** 3;
+      const fade = Math.min((1 - t) * 2, 1);
+      if (!calm) {
+        const sparks = effect.kind === "delivery" ? 10 : 6;
+        for (let i = 0; i < sparks; i++) {
+          const angle = (i / sparks) * Math.PI * 2 + 0.4;
+          const reach = out * (effect.kind === "delivery" ? 0.75 : 0.5);
+          const size = 0.055 * (1 - t);
+          ellipse(ctx, Math.cos(angle) * reach, -0.1 + Math.sin(angle) * reach * squash, size, size);
+          ctx.globalAlpha = fade;
+          ctx.fillStyle = i % 2 === 0 ? GOLD : "#ffffff";
+          ctx.fill();
+          ctx.strokeStyle = INK;
+          ctx.lineWidth = 0.018;
+          ctx.stroke();
+        }
+      }
+      if (effect.kind === "delivery") {
+        ctx.globalAlpha = fade;
+        ctx.font = "900 0.5px system-ui, sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "alphabetic";
+        ctx.lineJoin = "round";
+        const y = -0.45 - (calm ? 0 : out * 0.35);
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 0.14;
+        ctx.strokeText(`+${effect.points}`, 0, y);
+        ctx.fillStyle = TEAMS[effect.owner].dark;
+        ctx.fillText(`+${effect.points}`, 0, y);
+      }
+      ctx.globalAlpha = 1;
+    });
+  }
 }
+
+const wallKey = (wall: WallPlacement, kind: string): string => `${kind}:${wall.orientation}:${wall.x},${wall.y}`;

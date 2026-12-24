@@ -8,7 +8,9 @@ import {
   type ServerMessage,
 } from "../shared/protocol";
 import type { Cell, Command, CommandRejection, PlayerIndex, PublicMatchState, WallPlacement } from "../shared/types";
-import { CELL_SIZE, render, unitDrawPosition } from "./render";
+import { EFFECT_MS, effectsBetween, type RunningEffect } from "./effects";
+import { COMPACT, WIDE, createCamera, unproject, type Camera } from "./projection";
+import { BoardRenderer, unitDrawPosition } from "./render";
 import {
   fromScreenCell,
   grabbedUnit,
@@ -145,6 +147,9 @@ function startGame(room: string, playerId: string): void {
   let bots: [boolean, boolean] = [false, false];
   let disconnectForfeit: Extract<ServerMessage, { type: "state" }>["disconnectForfeit"] = null;
   let snapshotAt = performance.now();
+  /** The camera on the board and the pictures drawn for it; see setUpBoard. */
+  let board: { camera: Camera; renderer: BoardRenderer } | null = null;
+  let effects: RunningEffect[] = [];
   let selectedIndex = 0;
   let wallMode = false;
   /** The pointer on the board, as a screen point in cell units. */
@@ -189,7 +194,30 @@ function startGame(room: string, playerId: string): void {
   };
   const sendCommand = (command: Command) => send({ type: "command", command });
 
+  // The same width as the phone layout in style.css.
+  const phone = matchMedia("(max-width: 560px)");
+  const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+
+  /** Picks the camera for this screen and makes the canvas fit it. */
+  const setUpBoard = () => {
+    if (!config || you === null) return;
+    const camera = createCamera(screenSize(config), phone.matches ? COMPACT : WIDE);
+    // Draw at the screen's pixel density, so the board stays sharp. The phone
+    // board stretches to the width of the screen, which can be a bit more.
+    const stretch = phone.matches ? Math.min(Math.max(window.innerWidth / camera.width, 1), 1.5) : 1;
+    const density = pixelRatio * stretch;
+    canvas.width = Math.round(camera.width * density);
+    canvas.height = Math.round(camera.height * density);
+    canvas.style.setProperty("--board-aspect", String(camera.width / camera.height));
+    canvas.style.setProperty("--board-width", `${camera.width}px`);
+    board = { camera, renderer: new BoardRenderer(camera, config, you, density) };
+  };
+  phone.addEventListener("change", setUpBoard);
+
   const onState = (next: PublicMatchState | null) => {
+    const startedAt = performance.now();
+    effects = effects.filter((e) => startedAt - e.startedAt < EFFECT_MS);
+    for (const effect of effectsBetween(match, next)) effects.push({ ...effect, startedAt });
     match = next;
   };
 
@@ -212,11 +240,7 @@ function startGame(room: string, playerId: string): void {
           // A reconnect keeps the current selection.
           if (you === null) selectedIndex = unitIndexForNumber(config, message.you, 1);
           you = message.you;
-          // Draw at the screen's pixel density, so the board stays sharp when
-          // CSS shrinks it to fit a phone.
-          canvas.width = Math.round(screenSize(config).cols * CELL_SIZE * pixelRatio);
-          canvas.height = Math.round(screenSize(config).rows * CELL_SIZE * pixelRatio);
-          canvas.style.maxWidth = `${screenSize(config).cols * CELL_SIZE}px`;
+          setUpBoard();
           document.querySelectorAll("#hud .player").forEach((el) => el.classList.remove("you"));
           document.querySelector(`#hud .p${you}`)?.classList.add("you");
           break;
@@ -270,15 +294,15 @@ function startGame(room: string, playerId: string): void {
 
   const ownUnits = () => (match && you !== null ? match.units.filter((u) => u.owner === you) : []);
 
-  /** The mouse as a screen point in cell units. */
+  /** The mouse or finger as a screen point in cell units: the point on the floor drawn there. */
   const pointAt = (event: MouseEvent): Cell | null => {
-    if (!config) return null;
-    const { cols, rows } = screenSize(config);
+    if (!board) return null;
+    const { camera } = board;
     const rect = canvas.getBoundingClientRect();
-    return {
-      x: ((event.clientX - rect.left) / rect.width) * cols,
-      y: ((event.clientY - rect.top) / rect.height) * rows,
-    };
+    return unproject(camera, {
+      x: ((event.clientX - rect.left) / rect.width) * camera.width,
+      y: ((event.clientY - rect.top) / rect.height) * camera.height,
+    });
   };
 
   /** The board cell at a screen point. The board is turned on screen, see view.ts. */
@@ -501,9 +525,9 @@ function startGame(room: string, playerId: string): void {
     const now = performance.now();
     const since = now - snapshotAt;
     if (config && you !== null && !stopped) updateRoomInfo();
+    const live = { effects, nowMs: now, calm: reducedMotion.matches };
     if (config && you !== null && !match) {
-      ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
-      render(ctx, {
+      board?.renderer.draw(ctx, {
         config,
         match: null,
         you,
@@ -513,6 +537,7 @@ function startGame(room: string, playerId: string): void {
         wallMode: false,
         drag: null,
         sinceSnapshotMs: 0,
+        ...live,
       });
     }
     if (config && match && you !== null) {
@@ -524,8 +549,7 @@ function startGame(room: string, playerId: string): void {
       // A finger drawing a wall shows it as plainly as wall mode does, red where it can't go.
       const fingerWall = touch ? touchWall(touch) : null;
       const drag = touch?.unitId && touch.moved ? { unitId: touch.unitId, target: cellAtPoint(touch.current) } : null;
-      ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
-      render(ctx, {
+      board?.renderer.draw(ctx, {
         config,
         match,
         you,
@@ -535,6 +559,7 @@ function startGame(room: string, playerId: string): void {
         wallMode: wallMode || fingerWall !== null,
         drag,
         sinceSnapshotMs: since,
+        ...live,
       });
       const running = match.phase === "playing" ? since : 0;
       $("clock").textContent = formatClock(config.matchDurationMs - match.elapsedMs - running);
