@@ -94,7 +94,11 @@ describe("carrying packages", () => {
     const u = unit(state, "p0-u0");
     state.packages.push({ id: "a", x: 1, y: u.y, points: 1 }, { id: "b", x: 2, y: u.y, points: 1 });
     applyCommand(cfg, state, 0, { type: "move", unitId: u.id, to: { x: 3, y: u.y } });
-    step(cfg, state, cfg.moveMsPerCell * 3);
+    step(cfg, state, cfg.moveMsPerCell);
+    // Straight over the other package, instead of home with the first.
+    applyCommand(cfg, state, 0, { type: "move", unitId: u.id, to: { x: 3, y: u.y }, now: true });
+    step(cfg, state, cfg.moveMsPerCell * 2);
+    expect(u.x).toBe(3);
     expect(u.carrying).toBe(1);
     expect(state.packages.map((p) => p.id)).toEqual(["b"]);
   });

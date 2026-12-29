@@ -71,6 +71,6 @@ describe("public state", () => {
     const shown = toPublicState(state, 0) as Record<string, unknown>;
     expect(shown).not.toHaveProperty("rngState");
     expect(shown).not.toHaveProperty("nextId");
-    expect(shown.units).toBe(state.units);
+    expect(shown.units).toEqual(state.units);
   });
 });

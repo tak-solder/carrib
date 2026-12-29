@@ -1,5 +1,5 @@
 import type { GameConfig } from "../shared/config";
-import { homeColumn } from "../shared/game";
+import { homeColumn, isHomeCell } from "../shared/game";
 import type { Cell, PlayerIndex, PublicMatchState, Unit, Wall, WallPlacement } from "../shared/types";
 import { wallSegment } from "../shared/walls";
 import {
@@ -10,6 +10,7 @@ import {
   TEAMS,
   WALL_PAINTS,
   drawChest,
+  drawNextFlag,
   drawRefusedSign,
   drawSquad,
   drawBarrel,
@@ -20,7 +21,7 @@ import {
 import { EFFECT_MS, type RunningEffect } from "./effects";
 import { project, type Camera } from "./projection";
 import { drawScenery, floorPath, floorRect, hasRoom, standAt } from "./scenery";
-import { toScreenCell, toScreenPoint, unitIndex, unitNumber, wallOpacity } from "./view";
+import { routeAfterDelivery, toScreenCell, toScreenPoint, unitIndex, unitNumber, wallOpacity } from "./view";
 
 /** Each end of a wall is drawn this many cells short, so walls end to end show a gap. */
 const WALL_END_INSET = 0.18;
@@ -30,6 +31,10 @@ const BARREL_SPACING = 0.27;
 const WALL_DROP_MS = 180;
 /** How far in front of a cell's center a chest stands, so its picture sits in the middle of the cell. */
 const CHEST_FORWARD = 0.17;
+/** Where the first ship's flag stands in the cell it goes to next, from the cell's center, and how far apart flags are. */
+const FLAG_LEFT = -0.4;
+const FLAG_FORWARD = -0.1;
+const FLAG_STEP = 0.45;
 
 export interface RenderView {
   config: GameConfig;
@@ -219,6 +224,16 @@ export class BoardRenderer {
         drawRefusedSign(ctx);
       });
     }
+    // Flags go over everything, so the chest a ship is to fetch next does not hide its flag.
+    for (const unit of match.units) {
+      if (!unit.nextTarget) continue;
+      const at = toScreenPoint(config, you, { x: unit.nextTarget.x + 0.5, y: unit.nextTarget.y + 0.5 });
+      // Ships headed for one cell show their flags side by side.
+      const number = unitNumber(config, you, unitIndex(unit.id));
+      standAt(ctx, camera, { x: at.x + FLAG_LEFT + (number - 1) * FLAG_STEP, y: at.y + FLAG_FORWARD }, () =>
+        drawNextFlag(ctx, TEAMS[unit.owner], String(number), seconds),
+      );
+    }
     for (const effect of view.effects) this.#drawEffect(ctx, effect, view.nowMs, view.calm);
   }
 
@@ -299,6 +314,35 @@ export class BoardRenderer {
       ctx.stroke();
     }
 
+    // Where your own units go after a delivery: a lighter line than the one they
+    // are on now, from the cell they deliver at, and an outline around the cell.
+    const nextLeg = (unit: Unit, to: Cell) => {
+      const route = routeAfterDelivery(config, match, unit, to);
+      if (!route) return;
+      trail(route.map(centerOf));
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.7)";
+      ctx.lineWidth = 5 * px;
+      ctx.stroke();
+      ctx.setLineDash([1 * px, 8 * px]);
+      ctx.strokeStyle = TEAMS[you].main;
+      ctx.lineWidth = 4 * px;
+      ctx.stroke();
+      ctx.setLineDash([]);
+    };
+    for (const unit of match.units) {
+      if (unit.owner !== you || !unit.nextTarget) continue;
+      nextLeg(unit, unit.nextTarget);
+      cellRect(unit.nextTarget, 0.07);
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 5 * px;
+      ctx.stroke();
+      ctx.setLineDash([6 * px, 5 * px]);
+      ctx.strokeStyle = TEAMS[you].main;
+      ctx.lineWidth = 3 * px;
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
     // Planned paths for your own units, with a mark where each one ends.
     for (const unit of match.units) {
       const last = unit.path.at(-1);
@@ -350,6 +394,11 @@ export class BoardRenderer {
       ctx.strokeStyle = team.main;
       ctx.lineWidth = 3 * px;
       ctx.stroke();
+      // A squad with a package goes home first, so the line starts there.
+      if (dragged.carrying !== null && !isHomeCell(config, view.drag.target, you)) {
+        nextLeg(dragged, view.drag.target);
+        return;
+      }
       trail([unitAt(dragged), centerOf(view.drag.target)]);
       ctx.strokeStyle = "#ffffff";
       ctx.lineWidth = 7 * px;

@@ -460,6 +460,50 @@ export function drawSquad(ctx: Ctx, look: SquadLook, squash: number): void {
   ctx.restore();
 }
 
+/**
+ * A pennant with a ship's number, marking where it goes next. The pole stands
+ * on the origin and the pennant flies to the right.
+ */
+export function drawNextFlag(ctx: Ctx, team: TeamColors, label: string, time: number): void {
+  const wave = Math.sin(time * 4) * 0.025;
+  ctx.lineJoin = "round";
+  ctx.lineCap = "round";
+  const pole = () => {
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(0, -0.78);
+  };
+  const cloth = () => {
+    ctx.beginPath();
+    ctx.moveTo(0, -0.78);
+    ctx.quadraticCurveTo(0.2, -0.78 + wave, 0.42, -0.72 + wave);
+    ctx.lineTo(0.34, -0.57 + wave);
+    ctx.lineTo(0.42, -0.42 + wave);
+    ctx.quadraticCurveTo(0.2, -0.4 + wave, 0, -0.4);
+    ctx.closePath();
+  };
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = 0.14;
+  pole();
+  ctx.stroke();
+  cloth();
+  ctx.stroke();
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 0.065;
+  pole();
+  ctx.stroke();
+  cloth();
+  ctx.fillStyle = team.main;
+  ctx.fill();
+  ctx.lineWidth = 0.03;
+  ctx.stroke();
+  ctx.font = "900 0.34px system-ui, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = "#ffffff";
+  ctx.fillText(label, 0.17, -0.575 + wave * 0.5);
+}
+
 /** Colors of the kinds of wall pictures: built, planned, and refused. */
 export interface WallPaint {
   body: readonly [light: string, middle: string, dark: string];

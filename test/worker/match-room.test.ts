@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { DEFAULT_CONFIG, EASY_CONFIG } from "../../src/shared/config";
+import type { PublicMatchState } from "../../src/shared/types";
 import { TestClient, workerFetch } from "./client";
 
 const open: TestClient[] = [];
@@ -28,6 +29,9 @@ async function startMatch(room: string) {
   for (const c of [a, b]) await c.next("state", (m) => m.match?.phase === "countdown");
   return { a, b };
 }
+
+/** Player 0's first ship in a `state` message. */
+const ship = (m: { match: PublicMatchState | null }) => m.match?.units.find((u) => u.id === "p0-u0");
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -240,6 +244,32 @@ describe("messages", () => {
       expect(a.messages.filter((m) => m.type === "rejected")).toEqual([]);
     },
     DEFAULT_CONFIG.countdownMs + 15_000,
+  );
+
+  it(
+    "keeps where a ship goes after a delivery through a reload, and never tells the opponent",
+    async () => {
+      const room = newRoom();
+      const { a, b } = await startMatch(room);
+      const start = await a.next("state", (m) => m.match?.phase === "playing", DEFAULT_CONFIG.countdownMs + 5_000);
+      const { x, y } = start.match!.packages[0]!;
+      a.send({ type: "command", command: { type: "move", unitId: "p0-u0", to: { x, y } } });
+      await a.next("state", (m) => ship(m)?.carrying === 1, 15 * DEFAULT_CONFIG.moveMsPerCell);
+      a.send({ type: "command", command: { type: "move", unitId: "p0-u0", to: { x: 1, y: 0 } } });
+      await a.next("state", (m) => ship(m)?.nextTarget?.x === 1);
+
+      const again = await join(room, player("a"));
+      const reloaded = await again.next("state");
+      expect(ship(reloaded)).toMatchObject({ carrying: 1, nextTarget: { x: 1, y: 0 } });
+      // The ship turned home without an order, and goes on by itself once it is there.
+      await again.next("state", (m) => m.match?.players[0].score === 1, 10 * DEFAULT_CONFIG.moveMsPerCell);
+      await again.next("state", (m) => ship(m)?.carrying === null && ship(m)?.target?.x === 1);
+
+      const seenByB = b.messages.filter((m) => m.type === "state").map((m) => ship(m)?.nextTarget ?? null);
+      expect(seenByB.length).toBeGreaterThan(0);
+      expect(seenByB.every((next) => next === null)).toBe(true);
+    },
+    DEFAULT_CONFIG.countdownMs + 25_000,
   );
 
   it("uses the rules the first visitor asks for, and keeps them for the second", async () => {
