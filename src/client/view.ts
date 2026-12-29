@@ -1,6 +1,8 @@
 import type { GameConfig } from "../shared/config";
-import type { Cell, PlayerIndex, Wall, WallPlacement } from "../shared/types";
-import { wallFromSegment } from "../shared/walls";
+import { isHomeCell } from "../shared/game";
+import { findPath, sameCell } from "../shared/grid";
+import type { Cell, Command, PlayerIndex, PublicMatchState, Unit, Wall, WallPlacement } from "../shared/types";
+import { blockedEdges, wallFromSegment } from "../shared/walls";
 
 /**
  * The server keeps player 0's home on the left column and player 1's on the
@@ -219,4 +221,47 @@ export function wallFromStroke(config: GameConfig, you: PlayerIndex, start: Cell
         { x: x + 1, y },
       ];
   return wallFromSegment(fromScreenPoint(config, you, a), fromScreenPoint(config, you, b));
+}
+
+/**
+ * The order that sends a squad to a cell, or `null` if there is nothing to
+ * send. A squad with a package goes there after delivering it, so pointing at
+ * the squad itself means nothing then: it would come back to where it happened
+ * to be. `now` skips the delivery, see the `move` command.
+ */
+export function moveOrder(unit: Unit, to: Cell, now = false): Extract<Command, { type: "move" }> | null {
+  if (now) return { type: "move", unitId: unit.id, to, now };
+  if (unit.carrying !== null && sameCell(unit, to)) return null;
+  return { type: "move", unitId: unit.id, to };
+}
+
+/**
+ * What a click, or a tap, on a cell does during a match: select another of
+ * your squads standing there, or send the selected one. With Shift held it
+ * always sends the selected one, and right away even if it has a package.
+ */
+export function pressDuringMatch(
+  units: readonly Unit[],
+  selectedIndex: number,
+  cell: Cell,
+  shiftKey: boolean,
+): { select: number } | { order: Command } | null {
+  const pressed = units.findIndex((u) => sameCell(u, cell));
+  if (pressed >= 0 && pressed !== selectedIndex && !shiftKey) return { select: pressed };
+  const unit = units[selectedIndex];
+  const order = unit ? moveOrder(unit, cell, shiftKey) : null;
+  return order && { order };
+}
+
+/**
+ * The cells a squad with a package will walk through from where it delivers to
+ * `to`, both included, with the walls that stand now. `null` while it is not
+ * on its way home.
+ */
+export function routeAfterDelivery(config: GameConfig, match: PublicMatchState, unit: Unit, to: Cell): Cell[] | null {
+  const home = unit.path.find((c) => isHomeCell(config, c, unit.owner));
+  if (unit.carrying === null || !home) return null;
+  const size = { width: config.boardWidth, height: config.boardHeight };
+  const rest = findPath(size, blockedEdges(match.walls), home, to);
+  return rest && [home, ...rest];
 }

@@ -12,6 +12,13 @@ describe("parseClientMessage", () => {
     });
   });
 
+  it("keeps whether a move is for right now", () => {
+    for (const now of [true, false]) {
+      const command = { type: "move", unitId: "p0-u0", to: { x: 3, y: 4 }, now };
+      expect(parseClientMessage(JSON.stringify({ type: "command", command }))).toEqual({ type: "command", command });
+    }
+  });
+
   it("drops fields it does not know about", () => {
     const parsed = parseClientMessage(
       '{"type":"command","extra":1,"command":{"type":"placeWall","at":{"x":1,"y":2,"z":3},"orientation":"horizontal","owner":0}}',
@@ -33,6 +40,10 @@ describe("parseClientMessage", () => {
     ["an unknown command", '{"type":"command","command":{"type":"teleport","at":{"x":1,"y":1}}}'],
     ["a move without a unit", '{"type":"command","command":{"type":"move","to":{"x":1,"y":1}}}'],
     ["a move with a numeric unit id", '{"type":"command","command":{"type":"move","unitId":3,"to":{"x":1,"y":1}}}'],
+    [
+      "a move with a `now` that is not true or false",
+      '{"type":"command","command":{"type":"move","unitId":"p0-u0","to":{"x":1,"y":1},"now":"yes"}}',
+    ],
     ["a cell given as a string", '{"type":"command","command":{"type":"move","unitId":"p0-u0","to":{"x":"1","y":1}}}'],
     ["a cell missing y", '{"type":"command","command":{"type":"move","unitId":"p0-u0","to":{"x":1}}}'],
     [

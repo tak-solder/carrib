@@ -56,8 +56,8 @@ export function chooseWall(
 
 /**
  * A rule-based opponent for testing seats and the AI plumbing. Idle units head
- * for the nearest package nobody on their side is going for, and units with a
- * package walk straight home. When it has a wall, it puts it in the way of the
+ * for the nearest package nobody on their side is going for; units with a
+ * package walk home without being told. When it has a wall, it puts it in the way of the
  * opponent unit closest to a package (see `chooseWall`), at most one per
  * decision and one per `wallIntervalMs`.
  */
@@ -77,15 +77,8 @@ export function decideSimple(
   }
   const own = match.units.filter((u) => u.owner === you);
   const claimed = new Set(own.filter((u) => u.target).map((u) => `${u.target!.x},${u.target!.y}`));
-  const home = homeColumn(config, you);
   for (const unit of own) {
-    if (unit.carrying !== null) {
-      if (unit.target?.x !== home) {
-        commands.push({ type: "move", unitId: unit.id, to: { x: home, y: unit.y } });
-      }
-      continue;
-    }
-    if (unit.target) continue;
+    if (unit.carrying !== null || unit.target) continue;
     const choice = match.packages
       .filter((p) => !claimed.has(`${p.x},${p.y}`))
       .sort((a, b) => distance(unit, a) - distance(unit, b))[0];

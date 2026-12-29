@@ -39,8 +39,17 @@ export function edgeKey(a: Cell, b: Cell): string {
  * an empty array if already there, or `null` if unreachable.
  */
 export function findPath(size: GridSize, blocked: ReadonlySet<string>, from: Cell, to: Cell): Cell[] | null {
-  if (!inBounds(size, to)) return null;
-  if (sameCell(from, to)) return [];
+  return inBounds(size, to) ? findPathToNearest(size, blocked, from, (c) => sameCell(c, to)) : null;
+}
+
+/** Like `findPath`, but to whichever cell that passes `isGoal` is the fewest steps away. */
+export function findPathToNearest(
+  size: GridSize,
+  blocked: ReadonlySet<string>,
+  from: Cell,
+  isGoal: (cell: Cell) => boolean,
+): Cell[] | null {
+  if (isGoal(from)) return [];
   const previous = new Map<string, Cell | null>([[cellKey(from), null]]);
   const queue: Cell[] = [from];
   for (let head = 0; head < queue.length; head++) {
@@ -49,7 +58,7 @@ export function findPath(size: GridSize, blocked: ReadonlySet<string>, from: Cel
       const key = cellKey(next);
       if (previous.has(key) || blocked.has(edgeKey(current, next))) continue;
       previous.set(key, current);
-      if (sameCell(next, to)) {
+      if (isGoal(next)) {
         const path: Cell[] = [];
         let step: Cell | null = next;
         while (step && !sameCell(step, from)) {

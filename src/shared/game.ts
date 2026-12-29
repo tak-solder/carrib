@@ -1,5 +1,5 @@
 import type { GameConfig } from "./config";
-import { edgeKey, findPath, inBounds, isConnected, sameCell } from "./grid";
+import { edgeKey, findPath, findPathToNearest, inBounds, isConnected, sameCell } from "./grid";
 import { nextRandom } from "./rng";
 import type {
   Cell,
@@ -60,6 +60,7 @@ function startingUnits(config: GameConfig, player: PlayerIndex): Unit[] {
     x: cell.x,
     y: cell.y,
     target: null,
+    nextTarget: null,
     path: [],
     progressMs: 0,
     carrying: null,
@@ -90,12 +91,13 @@ export function createMatch(config: GameConfig, seed: number): MatchState {
 /**
  * The part of the state that `viewer` may see. During the countdown that
  * leaves out the opponent's units, so where they were placed stays secret
- * until the match starts and both sides are shown at once.
+ * until the match starts and both sides are shown at once. Where the opponent's
+ * units go after a delivery stays secret throughout.
  */
 export function toPublicState(state: MatchState, viewer: PlayerIndex): PublicMatchState {
   const { rngState: _rng, nextId: _id, ...rest } = state;
-  if (state.phase !== "countdown") return rest;
-  return { ...rest, units: state.units.filter((u) => u.owner === viewer) };
+  if (state.phase === "countdown") return { ...rest, units: state.units.filter((u) => u.owner === viewer) };
+  return { ...rest, units: state.units.map((u) => (u.owner === viewer ? u : { ...u, nextTarget: null })) };
 }
 
 /** The cell a unit has already started stepping into, if any. */
@@ -113,12 +115,18 @@ function random(state: MatchState): number {
   return value;
 }
 
+/** True if the unit is on its way home with a package because nobody sent it elsewhere. */
+export function isReturning(unit: Unit): boolean {
+  return unit.carrying !== null && unit.target === null;
+}
+
 /**
- * Recomputes a unit's path toward its target. A unit that is already part-way
+ * Recomputes a unit's path toward its target, or toward the nearest home cell
+ * if it is returning with a package. A unit that is already part-way
  * into the next cell finishes that step first, unless a wall now closes it.
  */
 function repath(config: GameConfig, unit: Unit, blocked: Set<string>): void {
-  if (!unit.target) {
+  if (!unit.target && !isReturning(unit)) {
     // Keep only a step already in progress.
     unit.path = unit.progressMs > 0 && unit.path[0] ? [unit.path[0]] : [];
     if (unit.path.length === 0) unit.progressMs = 0;
@@ -131,7 +139,9 @@ function repath(config: GameConfig, unit: Unit, blocked: Set<string>): void {
     unit.progressMs = 0;
   }
   const from = committed ?? { x: unit.x, y: unit.y };
-  const rest = findPath(size(config), blocked, from, unit.target);
+  const rest = unit.target
+    ? findPath(size(config), blocked, from, unit.target)
+    : findPathToNearest(size(config), blocked, from, (c) => isHomeCell(config, c, unit.owner));
   if (rest === null) {
     // Walls never split the board, so this should not happen. Stop rather
     // than walk into a wall.
@@ -200,6 +210,20 @@ export function canPlaceUnit(
   return { ok: true };
 }
 
+/** Notes where a unit should go; see the `move` command. Its path still has to be recomputed. */
+function orderMove(config: GameConfig, unit: Unit, to: Cell, now: boolean): void {
+  const cell = { x: to.x, y: to.y };
+  if (unit.carrying !== null && !now) {
+    const home = isHomeCell(config, cell, unit.owner);
+    unit.target = home ? cell : null;
+    unit.nextTarget = home ? null : cell;
+  } else {
+    unit.target = cell;
+  }
+  // Already there, and not on the way out: nothing left to walk to.
+  if (unit.target && sameCell(unit.target, unit) && !committedStep(unit)) unit.target = null;
+}
+
 export function applyCommand(
   config: GameConfig,
   state: MatchState,
@@ -221,7 +245,7 @@ export function applyCommand(
       if (!unit) return { ok: false, reason: "unknown_unit" };
       if (unit.owner !== player) return { ok: false, reason: "not_your_unit" };
       if (!inBounds(size(config), command.to)) return { ok: false, reason: "out_of_bounds" };
-      unit.target = { x: command.to.x, y: command.to.y };
+      orderMove(config, unit, command.to, command.now ?? false);
       repath(config, unit, wallKeys(state));
       return { ok: true };
     }
@@ -241,17 +265,30 @@ export function applyCommand(
   }
 }
 
-/** Called whenever a unit arrives on a cell. */
+/**
+ * Called whenever a unit arrives on a cell. A unit that picks up a package
+ * turns home. If it was only passing through, the cell it was headed for is
+ * where it goes after delivering. A unit that delivers goes on to its next
+ * target, if it has one.
+ */
 function onEnterCell(config: GameConfig, state: MatchState, unit: Unit): void {
   if (unit.carrying === null) {
     const index = state.packages.findIndex((p) => sameCell(p, unit));
     if (index >= 0) {
       unit.carrying = state.packages[index]!.points;
       state.packages.splice(index, 1);
+      if (unit.target && !isHomeCell(config, unit.target, unit.owner)) {
+        unit.nextTarget = unit.target;
+        unit.target = null;
+      }
     }
   } else if (isHomeCell(config, unit, unit.owner)) {
     state.players[unit.owner].score += unit.carrying;
     unit.carrying = null;
+    if (unit.nextTarget) {
+      unit.target = unit.nextTarget;
+      unit.nextTarget = null;
+    }
   }
 }
 
@@ -279,8 +316,8 @@ function moveUnits(config: GameConfig, state: MatchState, dtMs: number): void {
       unit.x = next.x;
       unit.y = next.y;
       unit.progressMs -= config.moveMsPerCell;
-      onEnterCell(config, state, unit);
       if (unit.target && sameCell(unit.target, unit)) unit.target = null;
+      onEnterCell(config, state, unit);
       // Plan the next step from the cell we just reached, carrying over leftover time.
       const leftover = unit.progressMs;
       unit.progressMs = 0;
@@ -340,6 +377,7 @@ function spawnPackages(config: GameConfig, state: MatchState): void {
 function stopUnits(state: MatchState): void {
   for (const unit of state.units) {
     unit.target = null;
+    unit.nextTarget = null;
     unit.path = [];
     unit.progressMs = 0;
   }

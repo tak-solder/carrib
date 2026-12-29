@@ -11,8 +11,16 @@ export interface Unit {
   /** The cell the unit currently stands on (or is leaving). */
   x: number;
   y: number;
-  /** Where the player told the unit to go. */
+  /**
+   * Where the player told the unit to go now. A unit carrying a package with
+   * no target walks to the nearest cell of its home zone by itself.
+   */
   target: Cell | null;
+  /**
+   * Where a unit carrying a package goes once it has delivered it, or `null`
+   * to stay home. Only its owner gets to see it.
+   */
+  nextTarget: Cell | null;
   /** Remaining cells to walk through, next cell first. */
   path: Cell[];
   /** Time spent moving toward `path[0]`. */
@@ -79,8 +87,9 @@ export interface MatchState {
 
 /**
  * What players and AI opponents get to see. The random number generator state
- * is left out so nobody can predict where packages will appear, and during the
- * countdown the opponent's units are left out so their placement stays secret.
+ * is left out so nobody can predict where packages will appear, during the
+ * countdown the opponent's units are left out so their placement stays secret,
+ * and the opponent's `nextTarget`s always read `null`.
  */
 export type PublicMatchState = Omit<MatchState, "rngState" | "nextId">;
 
@@ -89,7 +98,13 @@ export type PublicMatchState = Omit<MatchState, "rngState" | "nextId">;
  * these commands, so the simulation does not care who is playing.
  */
 export type Command =
-  | { type: "move"; unitId: string; to: Cell }
+  /**
+   * Send a unit to a cell. One that is carrying a package goes home first and
+   * on to the cell after delivering, unless the cell is in its home zone (then
+   * it delivers there and stays) or `now` is set (then it goes straight to the
+   * cell, and home from there). `now` makes no difference to other units.
+   */
+  | { type: "move"; unitId: string; to: Cell; now?: boolean }
   | { type: "placeWall"; at: Cell; orientation: WallOrientation }
   /** Before the match: put a unit on a cell of your home zone. */
   | { type: "placeUnit"; unitId: string; at: Cell };

@@ -58,7 +58,12 @@ export function parseClientMessage(raw: string): ClientMessage | null {
   if (msg.type !== "command" || typeof msg.command !== "object" || msg.command === null) return null;
   const cmd = msg.command as Record<string, unknown>;
   if (cmd.type === "move" && typeof cmd.unitId === "string" && cmd.unitId.length <= 32 && isCell(cmd.to)) {
-    return { type: "command", command: { type: "move", unitId: cmd.unitId, to: { x: cmd.to.x, y: cmd.to.y } } };
+    if (cmd.now !== undefined && typeof cmd.now !== "boolean") return null;
+    const to = { x: cmd.to.x, y: cmd.to.y };
+    return {
+      type: "command",
+      command: { type: "move", unitId: cmd.unitId, to, ...(cmd.now === undefined ? {} : { now: cmd.now }) },
+    };
   }
   if (cmd.type === "placeUnit" && typeof cmd.unitId === "string" && cmd.unitId.length <= 32 && isCell(cmd.at)) {
     return { type: "command", command: { type: "placeUnit", unitId: cmd.unitId, at: { x: cmd.at.x, y: cmd.at.y } } };

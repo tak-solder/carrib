@@ -1,5 +1,5 @@
 import { parseGameMode, type GameConfig, type GameMode } from "../shared/config";
-import { canPlaceWall, isHomeCell } from "../shared/game";
+import { canPlaceWall, isReturning } from "../shared/game";
 import {
   HEARTBEAT_PING,
   HEARTBEAT_PONG,
@@ -15,7 +15,9 @@ import {
   fromScreenCell,
   grabbedUnit,
   isTap,
+  moveOrder,
   nearBorder,
+  pressDuringMatch,
   rightClickWall,
   screenSize,
   toScreenPoint,
@@ -358,9 +360,9 @@ function startGame(room: string, playerId: string): void {
   const pressCell = (cell: Cell | null, shiftKey: boolean) => {
     if (!cell) return;
     const units = ownUnits();
-    const unit = units[selectedIndex];
-    const clicked = units.findIndex((u) => u.x === cell.x && u.y === cell.y);
     if (match?.phase === "countdown") {
+      const unit = units[selectedIndex];
+      const clicked = units.findIndex((u) => u.x === cell.x && u.y === cell.y);
       // Before the match: clicking a unit selects it, clicking a free cell of
       // your home row puts the selected unit there and moves on to the next.
       // Clicking the selected unit itself keeps it where it is.
@@ -376,21 +378,17 @@ function startGame(room: string, playerId: string): void {
       }
       return;
     }
-    // Clicking another of your units selects it, except with Shift held, or
-    // when the selected unit carries a package and the cell is in your home
-    // row: then the click means "deliver here".
-    const delivering = unit?.carrying != null && config !== null && you !== null && isHomeCell(config, cell, you);
-    if (clicked >= 0 && clicked !== selectedIndex && !shiftKey && !delivering) {
-      selectedIndex = clicked;
-      return;
-    }
-    if (unit) sendCommand({ type: "move", unitId: unit.id, to: cell });
+    const press = pressDuringMatch(units, selectedIndex, cell, shiftKey);
+    if (!press) return;
+    if ("select" in press) selectedIndex = press.select;
+    else sendCommand(press.order);
   };
 
   /*
    * Touch (and pen): one finger at a time, see the touch controls in view.ts.
    * A drag from one of your squads sends it to the cell where the finger
-   * lifts (before the match, puts it there). A drag from anywhere else draws
+   * lifts (before the match, puts it there; with a package on board, sends it
+   * there after the delivery). A drag from anywhere else draws
    * a wall along the nearest border and places it on lift, unless the
    * preview is red. A tap works like a click.
    */
@@ -437,7 +435,9 @@ function startGame(room: string, playerId: string): void {
       if (match.phase === "countdown") {
         sendCommand({ type: "placeUnit", unitId: t.unitId, at: target });
       } else if (match.phase === "playing") {
-        sendCommand({ type: "move", unitId: t.unitId, to: target });
+        const unit = ownUnits().find((u) => u.id === t.unitId);
+        const order = unit && moveOrder(unit, target);
+        if (order) sendCommand(order);
       }
       return;
     }
@@ -530,7 +530,12 @@ function startGame(room: string, playerId: string): void {
           : "船を自陣（下の列）のマスまでなぞって置く";
       return `${how} ・ 開始まで ${seconds}`;
     }
-    return wallMode ? "壁モード: 壁を置きたいマスの境界をクリック（Esc で戻る）" : "";
+    if (wallMode) return "壁モード: 壁を置きたいマスの境界をクリック（Esc で戻る）";
+    const ship = ownUnits()[selectedIndex];
+    if (!ship || !config || you === null || !isReturning(ship)) return "";
+    const name = `船${unitNumber(config, you, unitIndex(ship.id))}`;
+    if (ship.nextTarget) return `${name}は荷物を届けてから、旗のマスへ向かう`;
+    return `${name}は自陣へ戻り中 ・ ${lastPointerType === "mouse" ? "マスをクリックすると" : "船からなぞると"}、届けた後の行き先を決められる`;
   };
 
   const frame = () => {
